@@ -144,10 +144,19 @@ accessible, operator in the `kvm` and `docker` groups):
   `host_swap_disabled` (32 GiB swapfile active), `delegated_cgroup_v2`,
   `command_nft`, `competition_host_kernel` (tmpfs-noswap not proven).
 
-No `sudo` without a password is available, so a live probe cannot be run here
-yet. The service reports these failures through `GET /api/v1/engine` and every
-run on the real engine fails closed with `ENGINE_UNAVAILABLE` rather than
-pretending.
+This was later resolved with root access: `nftables` was installed, swap was
+disabled (17.5 GiB was swapped in - only done after the machine had headroom),
+the host prep script provisioned the service identities, tmpfs runtime and
+cgroup delegation, and preflight then reported `ready: True`.
+
+**First real microVM run executed** (job `job-4b0e6cae5e066553`, SubQ endpoint):
+execution `COMPLETE`, cleanup `VERIFIED`, witnesses guest/egress/cleanup all
+complete, gate `EVALUATION_INCOMPLETE` with `PROVIDER_FAILURE` - the SubQ
+account had insufficient credits, so the guest's model call returned an empty
+response with status 599. The containment and evidence chain worked; the
+model provider did not. A complete ALLOW/DENY run needs a funded provider key
+(or a local model, which needs both an HTTPS front for LM Studio and ~4 GiB
+of free RAM), then the probe is rerun.
 
 ## 7. Reuse decision: the Gym
 
