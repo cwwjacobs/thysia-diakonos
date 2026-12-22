@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from thysia_diakonos.store import RunNotFound, RunStore
+from thysia_diakonos.store import InsufficientCredits, RunNotFound, RunStore
 
 
 def test_store_lifecycle(tmp_path) -> None:
@@ -32,6 +32,22 @@ def test_store_lifecycle(tmp_path) -> None:
 
         with pytest.raises(RunNotFound):
             store.get("run_" + "c" * 16)
+    finally:
+        store.close()
+
+
+def test_credit_ledger(tmp_path) -> None:
+    store = RunStore(tmp_path / "runs.db")
+    try:
+        assert store.balance("alpha") == 0
+        assert store.grant("alpha", 5, "test") == 5
+        assert store.spend("alpha", 2, "inspection") == 3
+        with pytest.raises(InsufficientCredits):
+            store.spend("alpha", 4, "inspection")
+        assert store.balance("alpha") == 3
+        assert [entry["delta"] for entry in store.ledger("alpha")] == [-2, 5]
+        assert store.record_billing_event("evt_1") is True
+        assert store.record_billing_event("evt_1") is False
     finally:
         store.close()
 

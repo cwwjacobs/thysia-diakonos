@@ -62,6 +62,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--cindermote-root", default=os.environ.get("CINDERMOTE_ROOT"))
     parser.add_argument("--allow-origin", default=None, help="exact CORS origin to allow")
+    parser.add_argument("--admin-token", default=os.environ.get("THYSIA_ADMIN_TOKEN"), help="token for /api/v1/admin/credits")
+    parser.add_argument(
+        "--stripe-webhook-secret",
+        default=os.environ.get("THYSIA_STRIPE_WEBHOOK_SECRET"),
+        help="Stripe webhook signing secret for /api/v1/billing/webhook",
+    )
     parser.add_argument(
         "--tenant",
         action="append",
@@ -94,7 +100,15 @@ def main(argv: list[str] | None = None) -> int:
     service = ScanService(store, engine)
     service.start()
     try:
-        server = serve(service, tokens, host=args.host, port=args.port, allow_origin=args.allow_origin)
+        server = serve(
+            service,
+            tokens,
+            host=args.host,
+            port=args.port,
+            allow_origin=args.allow_origin,
+            admin_token=args.admin_token,
+            stripe_webhook_secret=args.stripe_webhook_secret,
+        )
     except ValueError as exc:
         service.stop()
         store.close()

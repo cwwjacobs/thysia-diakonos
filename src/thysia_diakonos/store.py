@@ -29,7 +29,27 @@ CREATE TABLE IF NOT EXISTS runs (
     completed_at    TEXT
 );
 CREATE INDEX IF NOT EXISTS runs_tenant_created ON runs (tenant, created_at DESC);
+CREATE TABLE IF NOT EXISTS credits (
+    tenant  TEXT PRIMARY KEY,
+    balance INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS credit_ledger (
+    entry_id  INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant    TEXT NOT NULL,
+    delta     INTEGER NOT NULL,
+    reason    TEXT NOT NULL,
+    reference TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS billing_events (
+    event_id  TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL
+);
 """
+
+
+class InsufficientCredits(RuntimeError):
+    pass
 
 
 def _now() -> str:
@@ -88,6 +108,66 @@ class RunStore:
                 (error[:512], _now(), run_id),
             )
             self._connection.commit()
+
+    def balance(self, tenant: str) -> int:
+        with self._lock:
+            row = self._connection.execute("SELECT balance FROM credits WHERE tenant = ?", (tenant,)).fetchone()
+        return int(row["balance"]) if row else 0
+
+    def _record_credit(self, tenant: str, delta: int, reason: str, reference: str | None) -> None:
+        self._connection.execute(
+            "INSERT INTO credit_ledger (tenant, delta, reason, reference, created_at) VALUES (?, ?, ?, ?, ?)",
+            (tenant, delta, reason[:64], reference, _now()),
+        )
+
+    def grant(self, tenant: str, amount: int, reason: str, reference: str | None = None) -> int:
+        if not isinstance(amount, int) or isinstance(amount, bool) or not 1 <= amount <= 100000:
+            raise ValueError("credit grant must be an integer in 1..100000")
+        with self._lock:
+            self._connection.execute(
+                "INSERT INTO credits (tenant, balance) VALUES (?, ?) ON CONFLICT(tenant) DO UPDATE SET balance = balance + excluded.balance",
+                (tenant, amount),
+            )
+            self._record_credit(tenant, amount, reason, reference)
+            self._connection.commit()
+            row = self._connection.execute("SELECT balance FROM credits WHERE tenant = ?", (tenant,)).fetchone()
+        return int(row["balance"])
+
+    def spend(self, tenant: str, amount: int, reason: str, reference: str | None = None) -> int:
+        if not isinstance(amount, int) or isinstance(amount, bool) or amount < 1:
+            raise ValueError("credit spend must be a positive integer")
+        with self._lock:
+            cursor = self._connection.execute(
+                "UPDATE credits SET balance = balance - ? WHERE tenant = ? AND balance >= ?",
+                (amount, tenant, amount),
+            )
+            if cursor.rowcount != 1:
+                self._connection.rollback()
+                raise InsufficientCredits(tenant)
+            self._record_credit(tenant, -amount, reason, reference)
+            self._connection.commit()
+            row = self._connection.execute("SELECT balance FROM credits WHERE tenant = ?", (tenant,)).fetchone()
+        return int(row["balance"])
+
+    def ledger(self, tenant: str, limit: int = 50) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit), 200))
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT entry_id, tenant, delta, reason, reference, created_at FROM credit_ledger WHERE tenant = ? ORDER BY entry_id DESC LIMIT ?",
+                (tenant, limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def record_billing_event(self, event_id: str) -> bool:
+        """Record a billing event id; return False when it was already processed."""
+
+        with self._lock:
+            cursor = self._connection.execute(
+                "INSERT OR IGNORE INTO billing_events (event_id, created_at) VALUES (?, ?)",
+                (event_id, _now()),
+            )
+            self._connection.commit()
+        return cursor.rowcount == 1
 
     def latest_envelope_hash(self, tenant: str = "default") -> str:
         with self._lock:

@@ -45,9 +45,20 @@ class ScanService:
             thread.join(timeout=5)
         self._started = False
 
-    def submit(self, request: dict[str, Any], tenant: str = "default") -> str:
+    def submit(self, request: dict[str, Any], tenant: str = "default", *, cost: int = 1) -> str:
+        """Charge the tenant for one run and enqueue it.
+
+        The charge is atomic: a run without credits is refused, and a failed
+        insert refunds the charge.
+        """
+
         run_id = new_run_id()
-        self.store.create_run(run_id, request, self.engine.name, tenant)
+        self.store.spend(tenant, cost, "inspection", run_id)
+        try:
+            self.store.create_run(run_id, request, self.engine.name, tenant)
+        except Exception:
+            self.store.grant(tenant, cost, "refund", run_id)
+            raise
         self._queue.put(run_id)
         return run_id
 

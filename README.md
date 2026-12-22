@@ -30,6 +30,9 @@ victim does the dangerous work, and only a signed account of it comes back.
 | `/api/v1/runs/{run_id}/projection` | GET | trusted projection |
 | `/api/v1/runs/{run_id}/replay` | POST | recompute the projection from the envelope and report match/mismatch |
 | `/api/v1/engine` | GET | engine preflight status |
+| `/api/v1/credits` | GET | tenant balance and ledger |
+| `/api/v1/admin/credits` | POST | grant credits (`{"tenant", "credits"}`; admin token) |
+| `/api/v1/billing/webhook` | POST | Stripe-signed credit grants |
 
 Every route except `/health` requires `Authorization: Bearer <token>`
 (at least 16 characters). Request bodies are capped at 2 MiB and never logged.
@@ -54,6 +57,20 @@ one tenant can never read or chain onto another's evidence.
 
 `media_type` is one of `skill-md`, `package`, `mcp-server`, `opaque`;
 `policy` is `observe` or `capability-bound`.
+
+## Credits and billing
+
+Every run costs one credit; a run without credits is refused with `402`. Tenants
+start at zero and are funded by the operator:
+
+- `POST /api/v1/admin/credits` with `THYSIA_ADMIN_TOKEN`
+  (`Authorization: Bearer <admin token>`) grants credits.
+- `POST /api/v1/billing/webhook` accepts Stripe events
+  (`checkout.session.completed`, `payment_intent.succeeded`) whose
+  `Stripe-Signature` HMAC over the raw body verifies against
+  `THYSIA_STRIPE_WEBHOOK_SECRET`; the granted amount comes from
+  `metadata.tenant` and `metadata.credits`. Event ids are deduplicated, so a
+  retried webhook never grants twice.
 
 ## Verify offline
 

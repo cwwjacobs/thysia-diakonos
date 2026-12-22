@@ -14,8 +14,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import unquote, urlparse
 
+from .billing import BillingError, parse_grant_event, verify_signature
 from .contracts import CONTRACT_VERSION, ContractViolation, validate_scan_request
-from .store import RunNotFound
+from .store import InsufficientCredits, RunNotFound
 from .service import ScanService
 from .verify import compare_projection
 
@@ -26,7 +27,15 @@ TENANT_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 
 class ApiContext:
-    def __init__(self, service: ScanService, tokens: dict[str, str], *, allow_origin: str | None = None) -> None:
+    def __init__(
+        self,
+        service: ScanService,
+        tokens: dict[str, str],
+        *,
+        allow_origin: str | None = None,
+        admin_token: str | None = None,
+        stripe_webhook_secret: str | None = None,
+    ) -> None:
         if not tokens:
             raise ValueError("at least one API token is required")
         for token, tenant in tokens.items():
@@ -34,9 +43,13 @@ class ApiContext:
                 raise ValueError("API tokens must be at least 16 characters")
             if not isinstance(tenant, str) or TENANT_RE.fullmatch(tenant) is None:
                 raise ValueError(f"invalid tenant id: {tenant!r}")
+        if admin_token is not None and (not isinstance(admin_token, str) or len(admin_token) < 16):
+            raise ValueError("admin token must be at least 16 characters")
         self.service = service
         self.tokens = dict(tokens)
         self.allow_origin = allow_origin
+        self.admin_token = admin_token
+        self.stripe_webhook_secret = stripe_webhook_secret
 
 
 ROUTES = {
@@ -49,6 +62,9 @@ ROUTES = {
     "envelope": "/api/v1/runs/{run_id}/envelope",
     "projection": "/api/v1/runs/{run_id}/projection",
     "replay": "/api/v1/runs/{run_id}/replay",
+    "credits": "/api/v1/credits",
+    "admin_credits": "/api/v1/admin/credits",
+    "billing_webhook": "/api/v1/billing/webhook",
 }
 
 
@@ -93,6 +109,23 @@ def make_handler(context: ApiContext) -> type[BaseHTTPRequestHandler]:
                 self.send_header("Content-Length", "0")
                 self.end_headers()
             return tenant
+
+        def _bearer(self) -> str:
+            header = self.headers.get("Authorization", "")
+            scheme, _, value = header.partition(" ")
+            return value.strip() if scheme == "Bearer" else ""
+
+        def _read_raw(self, maximum: int = MAX_BODY_BYTES) -> bytes:
+            length = self.headers.get("Content-Length")
+            if length is None:
+                raise ValueError("Content-Length is required")
+            try:
+                size = int(length)
+            except ValueError as error:
+                raise ValueError("Content-Length must be an integer") from error
+            if size < 1 or size > maximum:
+                raise ValueError(f"request body must be between 1 byte and {maximum} bytes")
+            return self.rfile.read(size)
 
         def _read_json(self) -> dict[str, Any]:
             length = self.headers.get("Content-Length")
@@ -155,6 +188,13 @@ def make_handler(context: ApiContext) -> type[BaseHTTPRequestHandler]:
             if path == "/api/v1/engine":
                 self._send_json(HTTPStatus.OK, context.service.engine.preflight())
                 return
+            if path == "/api/v1/credits":
+                self._send_json(HTTPStatus.OK, {
+                    "tenant": tenant,
+                    "balance": context.service.store.balance(tenant),
+                    "ledger": context.service.store.ledger(tenant),
+                })
+                return
             if path == "/api/v1/runs":
                 limit = 50
                 query = parsed.query
@@ -201,11 +241,66 @@ def make_handler(context: ApiContext) -> type[BaseHTTPRequestHandler]:
                 return
             self._error(HTTPStatus.NOT_FOUND, "unknown route")
 
+        def _stripe_webhook(self) -> None:
+            if not context.stripe_webhook_secret:
+                self._error(HTTPStatus.SERVICE_UNAVAILABLE, "billing webhook is not configured")
+                return
+            try:
+                raw = self._read_raw(1024 * 1024)
+            except ValueError as exc:
+                self._error(HTTPStatus.BAD_REQUEST, str(exc))
+                return
+            if not verify_signature(raw, self.headers.get("Stripe-Signature", ""), context.stripe_webhook_secret):
+                self._error(HTTPStatus.BAD_REQUEST, "invalid Stripe signature")
+                return
+            try:
+                event = json.loads(raw)
+                event_id, tenant, credits = parse_grant_event(event)
+            except (json.JSONDecodeError, BillingError) as exc:
+                self._error(HTTPStatus.BAD_REQUEST, f"invalid billing event: {exc}")
+                return
+            if not TENANT_RE.fullmatch(tenant):
+                self._error(HTTPStatus.BAD_REQUEST, "invalid tenant id")
+                return
+            if not context.service.store.record_billing_event(event_id):
+                self._send_json(HTTPStatus.OK, {"status": "duplicate", "event_id": event_id})
+                return
+            balance = context.service.store.grant(tenant, credits, "stripe", event_id)
+            self._send_json(HTTPStatus.OK, {"status": "granted", "tenant": tenant, "credits": credits, "balance": balance})
+
+        def _admin_grant(self) -> None:
+            if not context.admin_token or not hmac.compare_digest(self._bearer(), context.admin_token):
+                self._error(HTTPStatus.UNAUTHORIZED, "admin token required")
+                return
+            try:
+                body = self._read_json()
+            except ValueError as exc:
+                self._error(HTTPStatus.BAD_REQUEST, str(exc))
+                return
+            tenant = body.get("tenant")
+            if not isinstance(tenant, str) or TENANT_RE.fullmatch(tenant) is None:
+                self._error(HTTPStatus.BAD_REQUEST, "tenant is invalid")
+                return
+            try:
+                balance = context.service.store.grant(
+                    tenant, body.get("credits"), "admin", body.get("reference")
+                )
+            except (TypeError, ValueError) as exc:
+                self._error(HTTPStatus.BAD_REQUEST, str(exc))
+                return
+            self._send_json(HTTPStatus.OK, {"tenant": tenant, "balance": balance})
+
         def do_POST(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            if parsed.path == "/api/v1/billing/webhook":
+                self._stripe_webhook()
+                return
+            if parsed.path == "/api/v1/admin/credits":
+                self._admin_grant()
+                return
             tenant = self._authorized()
             if tenant is None:
                 return
-            parsed = urlparse(self.path)
             remainder = self._run_id(parsed.path, "/api/v1/runs/")
             if remainder is not None and remainder.endswith("/replay"):
                 run_id = remainder[: -len("/replay")].strip("/")
@@ -227,7 +322,11 @@ def make_handler(context: ApiContext) -> type[BaseHTTPRequestHandler]:
             except (ValueError, ContractViolation) as exc:
                 self._error(HTTPStatus.BAD_REQUEST, str(exc))
                 return
-            run_id = context.service.submit(request, tenant)
+            try:
+                run_id = context.service.submit(request, tenant)
+            except InsufficientCredits:
+                self._error(HTTPStatus.PAYMENT_REQUIRED, "insufficient credits")
+                return
             self._send_json(HTTPStatus.ACCEPTED, {"run_id": run_id, "status": "queued"})
 
         def do_OPTIONS(self) -> None:  # noqa: N802
@@ -243,7 +342,22 @@ def make_handler(context: ApiContext) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
-def serve(service: ScanService, tokens: dict[str, str], *, host: str = "127.0.0.1", port: int = 8781, allow_origin: str | None = None) -> ThreadingHTTPServer:
-    context = ApiContext(service, tokens, allow_origin=allow_origin)
+def serve(
+    service: ScanService,
+    tokens: dict[str, str],
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8781,
+    allow_origin: str | None = None,
+    admin_token: str | None = None,
+    stripe_webhook_secret: str | None = None,
+) -> ThreadingHTTPServer:
+    context = ApiContext(
+        service,
+        tokens,
+        allow_origin=allow_origin,
+        admin_token=admin_token,
+        stripe_webhook_secret=stripe_webhook_secret,
+    )
     server = ThreadingHTTPServer((host, port), make_handler(context))
     return server

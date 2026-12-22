@@ -154,9 +154,10 @@ pretending.
 The Gym's `gym_http.py` (auth, credits, Stripe, receipts) was read as the
 reference for the commercial shape, but not imported: it is coupled to the
 Gym's exercise domain and its token/credit semantics. Thysia implements the
-same primitives cleanly (bearer auth with per-tenant tokens, SQLite run index,
-per-tenant envelope chain, signed evidence). Stripe/credits are the next
-commercial piece to port from it.
+same primitives cleanly: bearer auth with per-tenant tokens, SQLite run index,
+per-tenant envelope chain, signed evidence, a credit ledger charged one credit
+per run, an admin grant endpoint, and a Stripe-signature-verified webhook with
+event deduplication.
 
 ## 8. Open decisions
 
