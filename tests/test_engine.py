@@ -5,6 +5,7 @@ import base64
 import pytest
 
 from thysia_diakonos.engine import (
+    CindermoteEngine,
     EngineUnavailable,
     FixtureEngine,
     build_engine,
@@ -56,6 +57,24 @@ def test_fixture_engine_requires_explicit_permission() -> None:
     with pytest.raises(EngineUnavailable):
         build_engine("fixture", allow_fixture=False)
     assert build_engine("fixture", allow_fixture=True).name == "fixture"
+
+
+def test_fixture_preflight_is_honest() -> None:
+    report = FixtureEngine().preflight()
+    assert report["available"] is True
+    assert "not containment" in report["reason"]
+
+
+def test_cindermote_preflight_without_a_checkout(tmp_path) -> None:
+    report = CindermoteEngine(tmp_path).preflight()
+    assert report["available"] is False
+    assert "CINDERMOTE_ROOT" in report["reason"]
+
+
+def test_cindermote_inspect_fails_closed_without_runtime(tmp_path) -> None:
+    engine = CindermoteEngine(tmp_path)
+    with pytest.raises(EngineUnavailable):
+        engine.inspect(request(), "run_" + "9" * 16)
 
 
 def _receipt(gate: str, execution: str = "COMPLETE", cleanup: str = "VERIFIED", witnesses: dict | None = None):

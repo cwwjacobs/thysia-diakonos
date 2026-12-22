@@ -40,6 +40,8 @@ class Engine(Protocol):
 
     def inspect(self, request: dict[str, Any], run_id: str) -> Outcome: ...
 
+    def preflight(self) -> dict[str, Any]: ...
+
 
 def _artifact_record(run_id: str, digest: str, size: int, media_code: str, quarantined: bool) -> dict[str, Any]:
     return {
@@ -75,6 +77,14 @@ class FixtureEngine:
 
     name = "fixture"
     version = "0.1.0"
+
+    def preflight(self) -> dict[str, Any]:
+        return {
+            "engine": self.name,
+            "available": True,
+            "reason": "development engine - not containment",
+            "failing_checks": [],
+        }
 
     def inspect(self, request: dict[str, Any], run_id: str) -> Outcome:
         artifact = decode_artifact(request)
@@ -200,7 +210,7 @@ class CindermoteEngine:
         import sys
 
         root = self.root.expanduser().resolve()
-        if not (root / "cindermote" / "agent_probe" / "runner.py").is_file():
+        if not (root / "agent_probe" / "runner.py").is_file():
             raise EngineUnavailable(f"CINDERMOTE_ROOT does not contain the runtime: {root}")
         if str(root) not in sys.path:
             sys.path.insert(0, str(root))
@@ -209,6 +219,38 @@ class CindermoteEngine:
         except Exception as exc:  # noqa: BLE001 - report the missing runtime honestly
             raise EngineUnavailable(f"cindermote runtime cannot be imported: {type(exc).__name__}") from exc
         return run_agent_probe
+
+    def preflight(self) -> dict[str, Any]:
+        root = self.root.expanduser()
+        if not (root / "mote" / "firecracker_runtime.py").is_file():
+            return {
+                "engine": self.name,
+                "available": False,
+                "reason": "CINDERMOTE_ROOT is not a Cindermote checkout",
+                "failing_checks": [],
+            }
+        import sys
+
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+        try:
+            from cindermote.mote.firecracker_runtime import preflight_firecracker
+
+            report = preflight_firecracker(profile="agent-probe")
+        except Exception as exc:  # noqa: BLE001 - report the real reason
+            return {
+                "engine": self.name,
+                "available": False,
+                "reason": f"preflight could not run: {type(exc).__name__}",
+                "failing_checks": [],
+            }
+        failing = [check.name for check in report.checks if check.required and not check.ok]
+        return {
+            "engine": self.name,
+            "available": bool(report.ready),
+            "reason": None if report.ready else "host preflight is not ready",
+            "failing_checks": failing,
+        }
 
     def inspect(self, request: dict[str, Any], run_id: str) -> Outcome:
         run_agent_probe = self._import_runner()

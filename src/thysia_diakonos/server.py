@@ -42,6 +42,7 @@ ROUTES = {
     "info": "/",
     "health": "/health",
     "contract": "/api/v1/contract",
+    "engine": "/api/v1/engine",
     "runs": "/api/v1/runs",
     "run": "/api/v1/runs/{run_id}",
     "envelope": "/api/v1/runs/{run_id}/envelope",
@@ -148,6 +149,9 @@ def make_handler(context: ApiContext) -> type[BaseHTTPRequestHandler]:
                         "trusted_projection": "thysia-trusted-projection.v1",
                     },
                 })
+                return
+            if path == "/api/v1/engine":
+                self._send_json(HTTPStatus.OK, context.service.engine.preflight())
                 return
             if path == "/api/v1/runs":
                 limit = 50

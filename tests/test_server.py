@@ -114,6 +114,14 @@ def test_unknown_run_and_route(tmp_path) -> None:
         assert status == 404
 
 
+def test_engine_status_is_served(tmp_path) -> None:
+    with running_api(tmp_path) as (base, _):
+        status, payload = call(f"{base}/api/v1/engine")
+        assert status == 200
+        assert payload["engine"] == "fixture"
+        assert payload["available"] is True
+
+
 def test_tenants_are_isolated(tmp_path) -> None:
     alpha, beta = "a" * 32, "b" * 32
     with running_api(tmp_path, {alpha: "alpha", beta: "beta"}) as (base, service):
