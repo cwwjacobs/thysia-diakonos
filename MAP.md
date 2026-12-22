@@ -4,6 +4,11 @@ Snapshot of the 25 repositories cloned into `/home/operator/Desktop/FLYWHEEL`,
 the product reasoning, and the engine gap map. Read this before touching
 anything.
 
+Naming: the product is **Thysia Diakonos** (θυσία διάκονος, "sacrifice
+servant") and its API/service is built in the `thysia-diakonos` repository.
+`savant-flywheel` is the agent workspace carrying the same map and patches;
+`thysia-diakonos` is canonical for the product.
+
 ## 1. Inventory
 
 | Family | Repos | What they are |
@@ -32,10 +37,11 @@ conversation:
 - Selling skill packs / eval packs / cyber-scenario training data is rejected:
   no buyer, one-time sales, leaks.
 
-Conclusion: the advertisable product is **hosted artifact inspection**: submit
-an untrusted MCP server / agent skill / package, get back a signed evidence
-envelope. It sells a capability (subscription/usage), not a data file, and the
-containment tech is the differentiator.
+Conclusion: the advertisable product is **hosted artifact inspection** under
+the name **Thysia Diakonos**: submit an untrusted MCP server / agent skill /
+package, get back a signed evidence envelope. It sells a capability
+(subscription/usage), not a data file, and the containment tech is the
+differentiator. The API lives in the `thysia-diakonos` repository.
 
 ## 3. The assembly
 
