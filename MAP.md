@@ -74,14 +74,14 @@ customer ──────────────►  service layer  ───
 
 | # | Gap | Where | Status |
 |---|-----|-------|--------|
-| 1 | No contract-shaped output: no hash-chained `evidence_envelope`, no `trusted_projection`, no checks table | `agent_probe/receipt.py` | open |
-| 2 | No `run_request` entry point (`scenario_uri`, `policy`, `limits`) - runtime driven by function args/CLI | `agent_probe/runner.py` | open |
+| 1 | No contract-shaped output: no hash-chained `evidence_envelope`, no `trusted_projection`, no checks table | `agent_probe/receipt.py` | **service-side done** - Thysia owns the contract; the Cindermote receipt is mapped conservatively in `engine.map_receipt_to_outcome` |
+| 2 | No `run_request` entry point (`scenario_uri`, `policy`, `limits`) - runtime driven by function args/CLI | `agent_probe/runner.py` | **done in the service** - `scan-request.v1` is validated and bounded |
 | 3 | No scenario / tool-surface registry | `agent_probe/`, `mote/` | open |
 | 4 | No policy-replay record bound to the receipt | `gate/policy_gate.py` | open |
-| 5 | No `checks.executed/not_executed/failed` or `limitations` in customer output | `agent_probe/receipt.py` | open |
+| 5 | No `checks.executed/not_executed/failed` or `limitations` in customer output | `agent_probe/receipt.py` | **done in the service** - projection carries the checks table and limitations |
 | 6 | Receipts HMAC-only, not third-party verifiable | `agent_probe/contract.py` | **fixed - detached Ed25519 notary, see below** |
-| 7 | No run store / envelope chaining | - | open |
-| 8 | No multi-tenant control plane | docs risk #3 | open (chassis provides the base) |
+| 7 | No run store / envelope chaining | - | **done in the service** - SQLite index + `previous_envelope_hash` chain |
+| 8 | No multi-tenant control plane | docs risk #3 | open - bearer-token auth and the run queue exist; tenancy does not |
 
 Already in Cindermote and missing from the contract shell: Firecracker boot
 chain, mediated egress + sinkhole, canary probe library, ptrace detectors,
@@ -102,6 +102,29 @@ checks.
 - `CHANGELOG.md`, `docs/UNRESOLVED_RISKS.md` updated.
 
 Verified: 572 passed, 3 skipped, 348 subtests; `ruff` and `mypy` clean.
+
+### The Thysia Diakonos API
+
+Built in this repository (stdlib-only, Python >= 3.11):
+
+- `src/thysia_diakonos/canonical.py` - canonical JSON + SHA-256.
+- `src/thysia_diakonos/contracts.py` - closed v1 wire contracts: `scan-request.v1`,
+  `thysia-event.v1`, `thysia-finding.v1`, `thysia-evidence-envelope.v1`,
+  `thysia-trusted-projection.v1`; strict key sets, enums, bounds.
+- `src/thysia_diakonos/events.py` - append-only hash-chained event log.
+- `src/thysia_diakonos/evidence.py` - envelope assembly and verification
+  (hash, event chain, contiguous sequence).
+- `src/thysia_diakonos/projection.py` - trusted projection derivation.
+- `src/thysia_diakonos/store.py` - SQLite index (discardable, rebuildable from envelopes).
+- `src/thysia_diakonos/service.py` - run queue and orchestration.
+- `src/thysia_diakonos/engine.py` - `FixtureEngine` (explicitly not containment)
+  and `CindermoteEngine` (real runtime, fails closed on missing prerequisites)
+  plus the conservative receipt mapping.
+- `src/thysia_diakonos/server.py` - bearer-authenticated JSON API.
+- `Dockerfile`, `pyproject.toml`, `tests/`.
+
+Verified: 30 tests pass; CLI smoke test submitted a canary artifact and served
+a `VIOLATION_OBSERVED` projection with a chained envelope hash.
 
 ## 6. Open decisions
 

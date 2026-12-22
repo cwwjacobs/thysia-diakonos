@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "thysia-diakonos"
+version = "0.1.0"
+description = "Hosted artifact inspection: signed evidence for untrusted agent material."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Proprietary" }
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+thysia = "thysia_diakonos.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/thysia_diakonos"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

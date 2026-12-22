@@ -1,12 +1,92 @@
-# Savant Flywheel
+# Thysia Diakonos
 
-Working repository for the FLYWHEEL project: mapping the GTDataworks/Cindermote
-collection and building a hosted artifact-inspection service from its parts.
+Hosted artifact inspection: submit untrusted agent material (a skill, package,
+MCP server) and receive a bounded, hash-chained evidence envelope plus a
+trusted projection. θυσία διάκονος - the sacrifice servant: a disposable
+victim does the dangerous work, and only a signed account of it comes back.
 
-- [`MAP.md`](MAP.md) - what exists across the 25 cloned repositories, the gap
-  map for making Cindermote the engine of a scan API, and the open decisions.
-- `patches/` - diffs against the source repositories. Everything here is
-  reviewable as a patch; the source repos stay the source of truth.
+## What it returns
 
-Nothing in this repository has been released. The FLYWHEEL clones live one
-directory up.
+- **Evidence envelope** - append-only, hash-chained events (each with
+  sequence, authority class, component, decision, prior hash and own SHA-256),
+  findings, quarantined artifact records, executed / not executed / failed
+  checks, explicit limitations, and an envelope hash chained to the previous
+  run.
+- **Trusted projection** - the customer-visible view: verdict, findings,
+  checks, evidence references, authority sources, limitations and
+  `teardown_verified`. Raw artifacts never leave quarantine.
+
+## API
+
+| Route | Method | Purpose |
+|---|---|---|
+| `/health` | GET | liveness (public) |
+| `/` | GET | service info and routes |
+| `/api/v1/contract` | GET | advertised contract versions |
+| `/api/v1/runs` | POST | submit a `scan-request.v1` |
+| `/api/v1/runs` | GET | list runs (`?limit=`) |
+| `/api/v1/runs/{run_id}` | GET | run status and projection |
+| `/api/v1/runs/{run_id}/envelope` | GET | sealed evidence envelope |
+| `/api/v1/runs/{run_id}/projection` | GET | trusted projection |
+
+Every route except `/health` requires `Authorization: Bearer <token>`
+(`THYSIA_API_TOKEN`, at least 16 characters). Request bodies are capped at
+2 MiB and never logged.
+
+`scan-request.v1`:
+
+```json
+{
+  "schema_version": "scan-request.v1",
+  "artifact_b64": "<base64, 1 byte - 1 MiB>",
+  "media_type": "skill-md",
+  "policy": "observe",
+  "limits": {"vcpu_count": 1, "memory_mib": 512, "wall_seconds": 30,
+             "output_bytes": 65536, "model_requests": 2}
+}
+```
+
+`media_type` is one of `skill-md`, `package`, `mcp-server`, `opaque`;
+`policy` is `observe` or `capability-bound`.
+
+## Engines
+
+- `cindermote` (default) - the real containment runtime. Requires
+  `CINDERMOTE_ROOT` pointing at a Cindermote checkout, plus
+  `THYSIA_MODEL_ENDPOINT`, `THYSIA_MODEL_ID`, `THYSIA_API_KEY` and
+  `CINDERMOTE_OBSERVER_KEY`. Anything missing fails the run closed with
+  `ENGINE_UNAVAILABLE`; nothing is assumed.
+- `fixture` - deterministic demo engine for development and tests. It never
+  executes the artifact and every envelope it produces carries
+  `FIXTURE_ENGINE_NOT_CONTAINMENT`. It must be enabled explicitly
+  (`--allow-fixture-engine` or `THYSIA_ALLOW_FIXTURE_ENGINE=1`).
+
+## Run
+
+```sh
+export THYSIA_API_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+thysia --engine fixture --allow-fixture-engine --port 8781 --db thysia.db
+```
+
+Container:
+
+```sh
+docker build -t thysia-diakonos .
+docker run --rm -p 8781:8781 -e THYSIA_API_TOKEN=... -e THYSIA_ENGINE=fixture \
+  -e THYSIA_ALLOW_FIXTURE_ENGINE=1 -v thysia-data:/data thysia-diakonos
+```
+
+## Test
+
+```sh
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e '.[test]'
+python -m pytest
+```
+
+## Limits
+
+A projection is not a safety verdict. The service reports what it checked,
+what it could not check and what it never observed; `NO_CHECKED_VIOLATIONS_OBSERVED`
+means exactly that and nothing more. The Cindermote engine's detection efficacy
+is unmeasured, and the fixture engine provides no containment at all.
