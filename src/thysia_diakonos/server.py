@@ -17,6 +17,7 @@ from urllib.parse import unquote, urlparse
 from .contracts import CONTRACT_VERSION, ContractViolation, validate_scan_request
 from .store import RunNotFound
 from .service import ScanService
+from .verify import compare_projection
 
 MAX_BODY_BYTES = 2 * 1024 * 1024
 
@@ -47,6 +48,7 @@ ROUTES = {
     "run": "/api/v1/runs/{run_id}",
     "envelope": "/api/v1/runs/{run_id}/envelope",
     "projection": "/api/v1/runs/{run_id}/projection",
+    "replay": "/api/v1/runs/{run_id}/replay",
 }
 
 
@@ -204,6 +206,19 @@ def make_handler(context: ApiContext) -> type[BaseHTTPRequestHandler]:
             if tenant is None:
                 return
             parsed = urlparse(self.path)
+            remainder = self._run_id(parsed.path, "/api/v1/runs/")
+            if remainder is not None and remainder.endswith("/replay"):
+                run_id = remainder[: -len("/replay")].strip("/")
+                try:
+                    record = context.service.store.get(run_id, tenant=tenant)
+                except RunNotFound:
+                    self._error(HTTPStatus.NOT_FOUND, "run not found")
+                    return
+                if record["envelope"] is None or record["projection"] is None:
+                    self._error(HTTPStatus.CONFLICT, "run has no sealed evidence yet")
+                    return
+                self._send_json(HTTPStatus.OK, compare_projection(record["envelope"], record["projection"]))
+                return
             if parsed.path != "/api/v1/runs":
                 self._error(HTTPStatus.NOT_FOUND, "unknown route")
                 return

@@ -114,6 +114,15 @@ def test_unknown_run_and_route(tmp_path) -> None:
         assert status == 404
 
 
+def test_replay_endpoint_confirms_the_projection(tmp_path) -> None:
+    with running_api(tmp_path) as (base, service):
+        _, payload = call(f"{base}/api/v1/runs", method="POST", body=scan_body())
+        service.wait_until_idle()
+        status, report = call(f"{base}/api/v1/runs/{payload['run_id']}/replay", method="POST")
+        assert status == 200
+        assert report["match"] is True
+
+
 def test_engine_status_is_served(tmp_path) -> None:
     with running_api(tmp_path) as (base, _):
         status, payload = call(f"{base}/api/v1/engine")

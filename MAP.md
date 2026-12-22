@@ -77,7 +77,7 @@ customer ──────────────►  service layer  ───
 | 1 | No contract-shaped output: no hash-chained `evidence_envelope`, no `trusted_projection`, no checks table | `agent_probe/receipt.py` | **service-side done** - Thysia owns the contract; the Cindermote receipt is mapped conservatively in `engine.map_receipt_to_outcome` |
 | 2 | No `run_request` entry point (`scenario_uri`, `policy`, `limits`) - runtime driven by function args/CLI | `agent_probe/runner.py` | **done in the service** - `scan-request.v1` is validated and bounded |
 | 3 | No scenario / tool-surface registry | `agent_probe/`, `mote/` | open |
-| 4 | No policy-replay record bound to the receipt | `gate/policy_gate.py` | open |
+| 4 | No policy-replay record bound to the receipt | `gate/policy_gate.py` | **partially done in the service** - the projection replays exactly from the envelope (`thysia-verify`, `POST .../replay`); replaying the engine's *policy decisions* is still open |
 | 5 | No `checks.executed/not_executed/failed` or `limitations` in customer output | `agent_probe/receipt.py` | **done in the service** - projection carries the checks table and limitations |
 | 6 | Receipts HMAC-only, not third-party verifiable | `agent_probe/contract.py` | **fixed - detached Ed25519 notary, see below** |
 | 7 | No run store / envelope chaining | - | **done in the service** - SQLite index + `previous_envelope_hash` chain |

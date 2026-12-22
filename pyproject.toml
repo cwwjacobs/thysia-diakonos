@@ -16,6 +16,7 @@ test = ["pytest"]
 
 [project.scripts]
 thysia = "thysia_diakonos.cli:main"
+thysia-verify = "thysia_diakonos.verify:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/thysia_diakonos"]

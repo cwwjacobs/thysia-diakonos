@@ -28,6 +28,8 @@ victim does the dangerous work, and only a signed account of it comes back.
 | `/api/v1/runs/{run_id}` | GET | run status and projection |
 | `/api/v1/runs/{run_id}/envelope` | GET | sealed evidence envelope |
 | `/api/v1/runs/{run_id}/projection` | GET | trusted projection |
+| `/api/v1/runs/{run_id}/replay` | POST | recompute the projection from the envelope and report match/mismatch |
+| `/api/v1/engine` | GET | engine preflight status |
 
 Every route except `/health` requires `Authorization: Bearer <token>`
 (at least 16 characters). Request bodies are capped at 2 MiB and never logged.
@@ -52,6 +54,17 @@ one tenant can never read or chain onto another's evidence.
 
 `media_type` is one of `skill-md`, `package`, `mcp-server`, `opaque`;
 `policy` is `observe` or `capability-bound`.
+
+## Verify offline
+
+The projection is a pure function of the envelope, so a buyer can check it
+without trusting the operator:
+
+```sh
+thysia-verify --envelope envelope.json --projection projection.json
+```
+
+Exit codes: `0` match, `1` mismatch, `2` invalid document.
 
 ## Engines
 
