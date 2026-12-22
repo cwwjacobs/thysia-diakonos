@@ -128,7 +128,37 @@ a `VIOLATION_OBSERVED` projection with a chained envelope hash. Tenant
 isolation is tested: a second tenant gets 404 for another tenant's run and its
 own chain starts at `NONE`.
 
-## 6. Open decisions
+## 6. Host readiness for a live containment run
+
+Verified on this host (Void Linux, kernel 6.18.70, `/dev/kvm` and `/dev/net/tun`
+accessible, operator in the `kvm` and `docker` groups):
+
+- Firecracker 1.17.0 + jailer + kernel 6.1.188 fetched and SHA-256 verified
+  (`scripts/fetch-firecracker.sh`).
+- Browser rootfs built and release-lock matched
+  (`scripts/build-firecracker-image.sh`); needed the `docker-buildx` plugin,
+  installed unprivileged into `~/.docker/cli-plugins/`.
+- Cindermote preflight still fails 13 required checks, all needing root or a
+  host reconfiguration: `root_privilege`, `dedicated_vmm_identity`,
+  `dedicated_proxy_identity`, `ram_runtime` (+ 5 permission checks),
+  `host_swap_disabled` (32 GiB swapfile active), `delegated_cgroup_v2`,
+  `command_nft`, `competition_host_kernel` (tmpfs-noswap not proven).
+
+No `sudo` without a password is available, so a live probe cannot be run here
+yet. The service reports these failures through `GET /api/v1/engine` and every
+run on the real engine fails closed with `ENGINE_UNAVAILABLE` rather than
+pretending.
+
+## 7. Reuse decision: the Gym
+
+The Gym's `gym_http.py` (auth, credits, Stripe, receipts) was read as the
+reference for the commercial shape, but not imported: it is coupled to the
+Gym's exercise domain and its token/credit semantics. Thysia implements the
+same primitives cleanly (bearer auth with per-tenant tokens, SQLite run index,
+per-tenant envelope chain, signed evidence). Stripe/credits are the next
+commercial piece to port from it.
+
+## 8. Open decisions
 
 1. KVM host strategy: bare metal (AWS/GCP) vs nested virtualization; cost per
    detonation.
