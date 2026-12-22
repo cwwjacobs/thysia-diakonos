@@ -45,9 +45,9 @@ class ScanService:
             thread.join(timeout=5)
         self._started = False
 
-    def submit(self, request: dict[str, Any]) -> str:
+    def submit(self, request: dict[str, Any], tenant: str = "default") -> str:
         run_id = new_run_id()
-        self.store.create_run(run_id, request, self.engine.name)
+        self.store.create_run(run_id, request, self.engine.name, tenant)
         self._queue.put(run_id)
         return run_id
 
@@ -81,7 +81,7 @@ class ScanService:
                         "checks": outcome.checks,
                         "limitations": outcome.limitations,
                     },
-                    previous_envelope_hash=self.store.latest_envelope_hash(),
+                    previous_envelope_hash=self.store.latest_envelope_hash(record["tenant"]),
                 )
                 projection = project_trusted_result(envelope, teardown_verified=outcome.teardown_verified)
                 self.store.complete(run_id, envelope, projection)

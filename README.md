@@ -30,8 +30,12 @@ victim does the dangerous work, and only a signed account of it comes back.
 | `/api/v1/runs/{run_id}/projection` | GET | trusted projection |
 
 Every route except `/health` requires `Authorization: Bearer <token>`
-(`THYSIA_API_TOKEN`, at least 16 characters). Request bodies are capped at
-2 MiB and never logged.
+(at least 16 characters). Request bodies are capped at 2 MiB and never logged.
+
+Tokens map to tenants: set `THYSIA_API_TOKEN` for a single `default` tenant, or
+`THYSIA_TENANTS='{"alpha": "<token>", "beta": "<token>"}'` (or repeat
+`--tenant alpha=<token>`). Runs and the envelope hash chain are per tenant -
+one tenant can never read or chain onto another's evidence.
 
 `scan-request.v1`:
 

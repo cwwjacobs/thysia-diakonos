@@ -81,7 +81,7 @@ customer ──────────────►  service layer  ───
 | 5 | No `checks.executed/not_executed/failed` or `limitations` in customer output | `agent_probe/receipt.py` | **done in the service** - projection carries the checks table and limitations |
 | 6 | Receipts HMAC-only, not third-party verifiable | `agent_probe/contract.py` | **fixed - detached Ed25519 notary, see below** |
 | 7 | No run store / envelope chaining | - | **done in the service** - SQLite index + `previous_envelope_hash` chain |
-| 8 | No multi-tenant control plane | docs risk #3 | open - bearer-token auth and the run queue exist; tenancy does not |
+| 8 | No multi-tenant control plane | docs risk #3 | **partially done in the service** - token-per-tenant auth, per-tenant run isolation and per-tenant envelope chains; no accounts, roles or self-serve signup |
 
 Already in Cindermote and missing from the contract shell: Firecracker boot
 chain, mediated egress + sinkhole, canary probe library, ptrace detectors,
@@ -123,8 +123,10 @@ Built in this repository (stdlib-only, Python >= 3.11):
 - `src/thysia_diakonos/server.py` - bearer-authenticated JSON API.
 - `Dockerfile`, `pyproject.toml`, `tests/`.
 
-Verified: 30 tests pass; CLI smoke test submitted a canary artifact and served
-a `VIOLATION_OBSERVED` projection with a chained envelope hash.
+Verified: 31 tests pass; CLI smoke test submitted a canary artifact and served
+a `VIOLATION_OBSERVED` projection with a chained envelope hash. Tenant
+isolation is tested: a second tenant gets 404 for another tenant's run and its
+own chain starts at `NONE`.
 
 ## 6. Open decisions
 

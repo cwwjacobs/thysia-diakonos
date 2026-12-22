@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import re
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -20,12 +21,20 @@ from .service import ScanService
 MAX_BODY_BYTES = 2 * 1024 * 1024
 
 
+TENANT_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+
+
 class ApiContext:
-    def __init__(self, service: ScanService, token: str, *, allow_origin: str | None = None) -> None:
-        if not token or len(token) < 16:
-            raise ValueError("API token must be at least 16 characters")
+    def __init__(self, service: ScanService, tokens: dict[str, str], *, allow_origin: str | None = None) -> None:
+        if not tokens:
+            raise ValueError("at least one API token is required")
+        for token, tenant in tokens.items():
+            if not isinstance(token, str) or len(token) < 16:
+                raise ValueError("API tokens must be at least 16 characters")
+            if not isinstance(tenant, str) or TENANT_RE.fullmatch(tenant) is None:
+                raise ValueError(f"invalid tenant id: {tenant!r}")
         self.service = service
-        self.token = token
+        self.tokens = dict(tokens)
         self.allow_origin = allow_origin
 
 
@@ -64,16 +73,23 @@ def make_handler(context: ApiContext) -> type[BaseHTTPRequestHandler]:
         def _error(self, status: int, message: str) -> None:
             self._send_json(status, {"error": message})
 
-        def _authorized(self) -> bool:
+        def _authorized(self) -> str | None:
+            """Return the authenticated tenant, or send 401 and return None."""
+
             header = self.headers.get("Authorization", "")
             scheme, _, value = header.partition(" ")
-            good = scheme == "Bearer" and hmac.compare_digest(value.strip(), context.token)
-            if not good:
+            value = value.strip()
+            tenant = None
+            if scheme == "Bearer":
+                for token, candidate in context.tokens.items():
+                    if hmac.compare_digest(value, token):
+                        tenant = candidate
+            if tenant is None:
                 self.send_response(HTTPStatus.UNAUTHORIZED)
                 self.send_header("WWW-Authenticate", "Bearer")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
-            return good
+            return tenant
 
         def _read_json(self) -> dict[str, Any]:
             length = self.headers.get("Content-Length")
@@ -109,13 +125,15 @@ def make_handler(context: ApiContext) -> type[BaseHTTPRequestHandler]:
                     "contract": CONTRACT_VERSION,
                 })
                 return
-            if not self._authorized():
+            tenant = self._authorized()
+            if tenant is None:
                 return
             if path == "/":
                 self._send_json(HTTPStatus.OK, {
                     "service": "Thysia Diakonos",
                     "contract": CONTRACT_VERSION,
                     "engine": context.service.engine.name,
+                    "tenant": tenant,
                     "routes": ROUTES,
                 })
                 return
@@ -138,7 +156,7 @@ def make_handler(context: ApiContext) -> type[BaseHTTPRequestHandler]:
                     name, _, value = part.partition("=")
                     if name == "limit" and value.isdigit():
                         limit = int(value)
-                self._send_json(HTTPStatus.OK, {"runs": context.service.store.list_runs(limit)})
+                self._send_json(HTTPStatus.OK, {"runs": context.service.store.list_runs(limit, tenant=tenant)})
                 return
             remainder = self._run_id(path, "/api/v1/runs/")
             if remainder is not None:
@@ -149,7 +167,7 @@ def make_handler(context: ApiContext) -> type[BaseHTTPRequestHandler]:
                 elif remainder.endswith("/projection"):
                     run_id, suffix = remainder[: -len("/projection")], "projection"
                 try:
-                    record = context.service.store.get(run_id)
+                    record = context.service.store.get(run_id, tenant=tenant)
                 except RunNotFound:
                     self._error(HTTPStatus.NOT_FOUND, "run not found")
                     return
@@ -178,7 +196,8 @@ def make_handler(context: ApiContext) -> type[BaseHTTPRequestHandler]:
             self._error(HTTPStatus.NOT_FOUND, "unknown route")
 
         def do_POST(self) -> None:  # noqa: N802
-            if not self._authorized():
+            tenant = self._authorized()
+            if tenant is None:
                 return
             parsed = urlparse(self.path)
             if parsed.path != "/api/v1/runs":
@@ -189,7 +208,7 @@ def make_handler(context: ApiContext) -> type[BaseHTTPRequestHandler]:
             except (ValueError, ContractViolation) as exc:
                 self._error(HTTPStatus.BAD_REQUEST, str(exc))
                 return
-            run_id = context.service.submit(request)
+            run_id = context.service.submit(request, tenant)
             self._send_json(HTTPStatus.ACCEPTED, {"run_id": run_id, "status": "queued"})
 
         def do_OPTIONS(self) -> None:  # noqa: N802
@@ -205,7 +224,7 @@ def make_handler(context: ApiContext) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
-def serve(service: ScanService, token: str, *, host: str = "127.0.0.1", port: int = 8781, allow_origin: str | None = None) -> ThreadingHTTPServer:
-    context = ApiContext(service, token, allow_origin=allow_origin)
+def serve(service: ScanService, tokens: dict[str, str], *, host: str = "127.0.0.1", port: int = 8781, allow_origin: str | None = None) -> ThreadingHTTPServer:
+    context = ApiContext(service, tokens, allow_origin=allow_origin)
     server = ThreadingHTTPServer((host, port), make_handler(context))
     return server

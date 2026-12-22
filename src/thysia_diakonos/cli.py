@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 
@@ -12,6 +13,32 @@ from .service import ScanService
 from .store import RunStore
 
 MIN_TOKEN_LENGTH = 16
+
+
+def _tokens(args: argparse.Namespace) -> dict[str, str]:
+    """Build the token -> tenant map from --tenant, THYSIA_TENANTS or THYSIA_API_TOKEN."""
+
+    tokens: dict[str, str] = {}
+    raw = os.environ.get("THYSIA_TENANTS")
+    if raw:
+        try:
+            mapping = json.loads(raw)
+        except json.JSONDecodeError:
+            raise SystemExit("thysia: THYSIA_TENANTS must be a JSON object of tenant -> token")
+        if not isinstance(mapping, dict):
+            raise SystemExit("thysia: THYSIA_TENANTS must be a JSON object of tenant -> token")
+        for tenant, token in mapping.items():
+            tokens[str(token)] = str(tenant)
+    for item in args.tenant or []:
+        tenant, separator, token = item.partition("=")
+        if not separator or not tenant or not token:
+            raise SystemExit("thysia: --tenant must be TENANT=TOKEN")
+        tokens[token] = tenant
+    if not tokens:
+        token = os.environ.get("THYSIA_API_TOKEN", "")
+        if token:
+            tokens[token] = "default"
+    return tokens
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -35,15 +62,28 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--cindermote-root", default=os.environ.get("CINDERMOTE_ROOT"))
     parser.add_argument("--allow-origin", default=None, help="exact CORS origin to allow")
+    parser.add_argument(
+        "--tenant",
+        action="append",
+        metavar="TENANT=TOKEN",
+        help="register a tenant token (repeatable); alternative to THYSIA_TENANTS",
+    )
     args = parser.parse_args(argv)
 
-    token = os.environ.get("THYSIA_API_TOKEN", "")
-    if len(token) < MIN_TOKEN_LENGTH:
+    tokens = _tokens(args)
+    if not tokens:
         print(
-            f"thysia: THYSIA_API_TOKEN must be set to at least {MIN_TOKEN_LENGTH} characters",
+            "thysia: provide THYSIA_API_TOKEN, THYSIA_TENANTS or --tenant TENANT=TOKEN",
             file=sys.stderr,
         )
         return 2
+    if any(len(token) < MIN_TOKEN_LENGTH for token in tokens):
+        print(
+            f"thysia: every API token must be at least {MIN_TOKEN_LENGTH} characters",
+            file=sys.stderr,
+        )
+        return 2
+
     try:
         engine = build_engine(args.engine, allow_fixture=args.allow_fixture_engine, cindermote_root=args.cindermote_root)
     except EngineUnavailable as exc:
@@ -53,8 +93,18 @@ def main(argv: list[str] | None = None) -> int:
     store = RunStore(args.db)
     service = ScanService(store, engine)
     service.start()
-    server = serve(service, token, host=args.host, port=args.port, allow_origin=args.allow_origin)
-    print(f"Thysia Diakonos listening on http://{args.host}:{args.port} (engine: {engine.name})", file=sys.stderr)
+    try:
+        server = serve(service, tokens, host=args.host, port=args.port, allow_origin=args.allow_origin)
+    except ValueError as exc:
+        service.stop()
+        store.close()
+        print(f"thysia: {exc}", file=sys.stderr)
+        return 2
+    print(
+        f"Thysia Diakonos listening on http://{args.host}:{args.port} "
+        f"(engine: {engine.name}, tenants: {len(set(tokens.values()))})",
+        file=sys.stderr,
+    )
     try:
         server.serve_forever()
     except KeyboardInterrupt:

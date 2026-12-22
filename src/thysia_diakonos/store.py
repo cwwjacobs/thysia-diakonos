@@ -2,6 +2,8 @@
 
 The evidence envelopes are the canonical record; this database is a
 discardable, rebuildable index over them, as the kernel doctrine requires.
+Every row belongs to exactly one tenant, and the envelope chain is per tenant
+so one tenant's evidence never becomes another tenant's predecessor.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from typing import Any
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
     run_id          TEXT PRIMARY KEY,
+    tenant          TEXT NOT NULL,
     status          TEXT NOT NULL,
     engine          TEXT NOT NULL,
     request_json    TEXT NOT NULL,
@@ -25,7 +28,7 @@ CREATE TABLE IF NOT EXISTS runs (
     created_at      TEXT NOT NULL,
     completed_at    TEXT
 );
-CREATE INDEX IF NOT EXISTS runs_created ON runs (created_at DESC);
+CREATE INDEX IF NOT EXISTS runs_tenant_created ON runs (tenant, created_at DESC);
 """
 
 
@@ -48,17 +51,20 @@ class RunStore:
         with self._lock:
             self._connection.execute("PRAGMA journal_mode=WAL")
             self._connection.executescript(SCHEMA)
+            columns = {row["name"] for row in self._connection.execute("PRAGMA table_info(runs)")}
+            if "tenant" not in columns:
+                self._connection.execute("ALTER TABLE runs ADD COLUMN tenant TEXT NOT NULL DEFAULT 'default'")
             self._connection.commit()
 
     def close(self) -> None:
         with self._lock:
             self._connection.close()
 
-    def create_run(self, run_id: str, request: dict[str, Any], engine: str) -> None:
+    def create_run(self, run_id: str, request: dict[str, Any], engine: str, tenant: str = "default") -> None:
         with self._lock:
             self._connection.execute(
-                "INSERT INTO runs (run_id, status, engine, request_json, created_at) VALUES (?, ?, ?, ?, ?)",
-                (run_id, "queued", engine, json.dumps(request, sort_keys=True), _now()),
+                "INSERT INTO runs (run_id, tenant, status, engine, request_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (run_id, tenant, "queued", engine, json.dumps(request, sort_keys=True), _now()),
             )
             self._connection.commit()
 
@@ -83,30 +89,34 @@ class RunStore:
             )
             self._connection.commit()
 
-    def latest_envelope_hash(self) -> str:
+    def latest_envelope_hash(self, tenant: str = "default") -> str:
         with self._lock:
             row = self._connection.execute(
-                "SELECT envelope_json FROM runs WHERE envelope_json IS NOT NULL ORDER BY completed_at DESC, rowid DESC LIMIT 1"
+                "SELECT envelope_json FROM runs WHERE tenant = ? AND envelope_json IS NOT NULL ORDER BY completed_at DESC, rowid DESC LIMIT 1",
+                (tenant,),
             ).fetchone()
         if row is None:
             return "NONE"
         return json.loads(row["envelope_json"])["envelope_hash"]
 
-    def get(self, run_id: str) -> dict[str, Any]:
+    def get(self, run_id: str, tenant: str | None = None) -> dict[str, Any]:
         with self._lock:
             row = self._connection.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
-        if row is None:
+        if row is None or (tenant is not None and row["tenant"] != tenant):
             raise RunNotFound(run_id)
         record = dict(row)
         for field in ("request_json", "envelope_json", "projection_json"):
             record[field.removesuffix("_json")] = json.loads(record.pop(field)) if record[field] else None
         return record
 
-    def list_runs(self, limit: int = 50) -> list[dict[str, Any]]:
+    def list_runs(self, limit: int = 50, tenant: str | None = None) -> list[dict[str, Any]]:
         limit = max(1, min(int(limit), 200))
+        query = "SELECT run_id, tenant, status, engine, error, created_at, completed_at FROM runs"
+        parameters: tuple[Any, ...] = ()
+        if tenant is not None:
+            query += " WHERE tenant = ?"
+            parameters = (tenant,)
+        query += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
         with self._lock:
-            rows = self._connection.execute(
-                "SELECT run_id, status, engine, error, created_at, completed_at FROM runs ORDER BY created_at DESC, rowid DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
+            rows = self._connection.execute(query, (*parameters, limit)).fetchall()
         return [dict(row) for row in rows]

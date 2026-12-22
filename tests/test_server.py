@@ -17,11 +17,11 @@ MISSING_RUN = "run_" + "0" * 16
 
 
 @contextmanager
-def running_api(tmp_path):
+def running_api(tmp_path, tokens=None):
     store = RunStore(tmp_path / "runs.db")
     service = ScanService(store, FixtureEngine())
     service.start()
-    server = serve(service, TOKEN, port=0)
+    server = serve(service, tokens or {TOKEN: "default"}, port=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -112,3 +112,25 @@ def test_unknown_run_and_route(tmp_path) -> None:
         assert status == 404
         status, _ = call(f"{base}/nope")
         assert status == 404
+
+
+def test_tenants_are_isolated(tmp_path) -> None:
+    alpha, beta = "a" * 32, "b" * 32
+    with running_api(tmp_path, {alpha: "alpha", beta: "beta"}) as (base, service):
+        status, payload = call(f"{base}/api/v1/runs", method="POST", body=scan_body(), token=alpha)
+        assert status == 202
+        run_id = payload["run_id"]
+        service.wait_until_idle()
+
+        status, _ = call(f"{base}/api/v1/runs/{run_id}", token=beta)
+        assert status == 404
+        status, listed = call(f"{base}/api/v1/runs", token=beta)
+        assert status == 200 and listed["runs"] == []
+
+        status, record = call(f"{base}/api/v1/runs/{run_id}", token=alpha)
+        assert status == 200 and record["status"] == "completed"
+
+        status, payload = call(f"{base}/api/v1/runs", method="POST", body=scan_body(), token=beta)
+        service.wait_until_idle()
+        status, envelope = call(f"{base}/api/v1/runs/{payload['run_id']}/envelope", token=beta)
+        assert status == 200 and envelope["previous_envelope_hash"] == "NONE"
