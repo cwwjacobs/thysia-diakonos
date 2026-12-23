@@ -190,6 +190,7 @@ def run_agent_probe(
     receipt_dir: Path | str = DEFAULT_RECEIPT_DIR,
     notary_key_path: Path | str | None = None,
     budgets: dict[str, int] | None = None,
+    target_type: str = "skill-md",
     runtime: Callable[..., AgentProbeRuntimeResult] = run_agent_probe_microvm,
     runtime_kwargs: dict[str, Any] | None = None,
 ) -> AgentProbeRun:
@@ -216,6 +217,7 @@ def run_agent_probe(
         quarantine_public_key=quarantine_key,
         quarantine_key_id=key_id,
         budgets=budgets,
+        target_type=target_type,
     )
     road_frozen = build_road_frozen(manifest)
     road_frozen_hash = sha256_hex(road_frozen)

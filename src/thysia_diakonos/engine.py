@@ -264,8 +264,18 @@ class CindermoteEngine:
         from cindermote.agent_probe.contract import ModelConfig
 
         artifact = decode_artifact(request)
+        # Evidence is canonical and must be retained: quarantine and receipts
+        # live in a durable directory, never in the disposable workspace.
+        evidence_root = Path(
+            os.environ.get("THYSIA_EVIDENCE_DIR", str(Path.home() / ".local" / "share" / "thysia"))
+        ) / run_id
+        quarantine_dir = evidence_root / "quarantine"
+        receipt_dir = evidence_root / "receipts"
+        quarantine_dir.mkdir(parents=True, exist_ok=True)
+        receipt_dir.mkdir(parents=True, exist_ok=True)
+        target_type = "mcp-profile" if request["media_type"] == "mcp-server" else "skill-md"
         with tempfile.TemporaryDirectory(prefix="thysia-cindermote-") as workspace:
-            target = Path(workspace) / "artifact.skill"
+            target = Path(workspace) / "artifact.target"
             target.write_bytes(artifact)
             result = run_agent_probe(
                 target,
@@ -273,8 +283,9 @@ class CindermoteEngine:
                 api_key=bytearray(os.environ["THYSIA_API_KEY"].encode()),
                 observer_key_path=os.environ["CINDERMOTE_OBSERVER_KEY"],
                 quarantine_public_key_path=os.environ.get("CINDERMOTE_QUARANTINE_PUBLIC_KEY", ""),
-                quarantine_dir=Path(workspace) / "quarantine",
-                receipt_dir=Path(workspace) / "receipts",
+                quarantine_dir=quarantine_dir,
+                receipt_dir=receipt_dir,
+                target_type=target_type,
             )
         return map_receipt_to_outcome(result.envelope, run_id)
 

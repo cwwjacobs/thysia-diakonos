@@ -180,6 +180,27 @@ interop details.
 efficacy is unmeasured, and the receipt is HMAC-authenticated by the host key
 (the notary attestation is the detached third-party check).
 
+### Scope widening: MCP profile analysis
+
+Implemented in the vendored tree (`cindermote/`):
+
+- The job contract admits `target_type` `mcp-profile` next to `skill-md`
+  (generated id `target-<hash16>.mcp.json`); unknown types are rejected.
+- The guest parses an MCP server profile strictly (name, version, tools,
+  prompts, resources - every count and length bounded), hashes each tool, and
+  flags injection language, declared capabilities (shell, filesystem write,
+  network, credentials, privilege) and hidden/bidi text.
+- Only hashes, counts and flags enter the sealed evidence as a
+  `profile_analysis` record; raw declaration text never does. The profile text
+  itself is given to the sacrificial model as untrusted data, truncated at
+  32 KiB.
+- Live MCP execution stays disabled (`GuestMCPController` stubs unchanged).
+- `CindermoteEngine` submits `mcp-server` media as an `mcp-profile` target.
+
+Verified: 581 passed, 3 skipped, 348 subtests (8 new tests). A live
+profile scan is pending: it needs root (the sudo password changed) and a guest
+rootfs rebuild with a deliberate re-pin.
+
 ## 7. Reuse decision: the Gym
 
 The Gym's `gym_http.py` (auth, credits, Stripe, receipts) was read as the

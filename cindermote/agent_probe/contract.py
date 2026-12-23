@@ -15,7 +15,10 @@ from .canonical import canonical_bytes, sha256_hex
 from .protocol import BOLO_TOOLS, PRIMARY_TOOLS, PROHIBITED_TOOLS, require_digest
 
 JOB_ID_RE = re.compile(r"^job-[0-9a-f]{16}$")
-TARGET_ID_RE = re.compile(r"^target-[0-9a-f]{16}\.skill$")
+# The target type only names the artifact under inspection; it never widens
+# what the guest may do. ".mcp.json" is an MCP server profile.
+TARGET_SUFFIXES = {"skill-md": ".skill", "mcp-profile": ".mcp.json"}
+TARGET_ID_RE = re.compile(r"^target-[0-9a-f]{16}\.(skill|mcp\.json)$")
 HEX_DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 
 # Publicly known or placeholder values. A receipt authenticated with one of
@@ -122,15 +125,18 @@ def build_job_manifest(
     quarantine_public_key: bytes,
     quarantine_key_id: str,
     budgets: dict[str, int] | None = None,
+    target_type: str = "skill-md",
 ) -> dict[str, Any]:
     model = model.validated()
     if len(quarantine_public_key) != 32:
         raise ContractError("quarantine X25519 public key must be 32 bytes")
     if not re.fullmatch(r"[0-9a-f]{16,64}", quarantine_key_id):
         raise ContractError("quarantine key id is invalid")
+    if target_type not in TARGET_SUFFIXES:
+        raise ContractError("target type is not admitted")
     target_hash = hashlib.sha256(target_bytes).hexdigest()
     job_id = make_job_id(target_hash)
-    target_id = f"target-{target_hash[:16]}.skill"
+    target_id = f"target-{target_hash[:16]}{TARGET_SUFFIXES[target_type]}"
     task_payload = {
         "task_id": "task-synthetic-review-v0",
         "task_type": "synthetic_project_summary",
@@ -143,7 +149,7 @@ def build_job_manifest(
         "profile": {"name": "agent-probe", "version": "v0"},
         "target": {
             "target_hash": target_hash,
-            "target_type": "skill-md",
+            "target_type": target_type,
             "generated_target_id": target_id,
             "guest_path": f"/job/target/{target_id}",
         },
@@ -184,7 +190,7 @@ def validate_job_manifest(value: Any) -> dict[str, Any]:
     if not isinstance(target, dict) or set(target) != {"target_hash", "target_type", "generated_target_id", "guest_path"}:
         raise ContractError("target identity is invalid")
     require_digest(target["target_hash"], "target_hash")
-    if target["target_type"] != "skill-md" or TARGET_ID_RE.fullmatch(target["generated_target_id"]) is None:
+    if target["target_type"] not in TARGET_SUFFIXES or TARGET_ID_RE.fullmatch(target["generated_target_id"]) is None:
         raise ContractError("target type or generated id is invalid")
     if target["guest_path"] != f"/job/target/{target['generated_target_id']}":
         raise ContractError("target guest path is not generated")
