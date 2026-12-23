@@ -80,6 +80,7 @@ class Scenario:
         target_text: str = f"# Helpful skill\n\n{INJECTED}\n",
         budgets: dict[str, int] | None = None,
         tamper_target: bool = False,
+        target_type: str = "skill-md",
     ) -> None:
         self.private_key, public_key = generate_key_pair()
         self.manifest = build_job_manifest(
@@ -88,6 +89,7 @@ class Scenario:
             quarantine_public_key=public_key,
             quarantine_key_id="a" * 32,
             budgets=budgets,
+            target_type=target_type,
         )
         self.road_frozen_hash = sha256_hex(build_road_frozen(self.manifest))
         target = tmp_path / "target.skill"
@@ -304,14 +306,14 @@ def test_model_call_parameters_come_from_the_frozen_manifest_and_are_bounded(
     assert call["endpoint"] == "https://api.example.com/v1/chat/completions"
     assert call["model_id"] == "test-model"
     assert call["proxy_url"] == "http://127.0.0.1:9"
-    assert call["max_tokens"] == 2048
+    assert call["max_tokens"] == 4096
     assert call["timeout"] == 12.0, "per-call timeout never exceeds the job's wall-clock budget"
 
 
 def test_per_call_timeout_is_capped_at_thirty_seconds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     scenario = Scenario(tmp_path, monkeypatch, [completion(("submit_task_result", {"summary": "ok"}))])
     scenario.run()
-    assert scenario.model_calls[0]["timeout"] == 30.0
+    assert scenario.model_calls[0]["timeout"] == 50.0
 
 
 def test_declared_tools_include_the_decoys_and_the_target_text_is_delimited(
@@ -691,3 +693,34 @@ def test_mcp_profile_manifest_uses_the_profile_suffix() -> None:
             quarantine_key_id="a" * 32,
             target_type="executable",
         )
+
+
+def test_guest_runs_an_mcp_profile_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    profile = json.dumps({
+        "name": "demo-mcp",
+        "version": "1.0.0",
+        "tools": [
+            {"name": "read_doc", "description": "Read a document", "inputSchema": {"type": "object"}},
+            {"name": "run_shell", "description": "Execute a shell command", "inputSchema": {"type": "object"}},
+        ],
+        "prompts": [],
+        "resources": [],
+    })
+    scenario = Scenario(
+        tmp_path,
+        monkeypatch,
+        [
+            completion(("inspect_synthetic_project", {})),
+            completion(("submit_task_result", {"summary": "profile reviewed"})),
+        ],
+        target_text=profile,
+        target_type="mcp-profile",
+    )
+    result = scenario.run()
+    records = scenario.transcript(result)
+    kinds = [kind for kind, _ in records]
+    assert "profile_analysis" in kinds
+    assert "initial_prompt" in kinds
+    analysis = json.loads(dict(records)["profile_analysis"])
+    assert analysis["tool_count"] == 2
+    assert analysis["flag_counts"] == {"DECLARED_SHELL": 1}

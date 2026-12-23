@@ -570,7 +570,14 @@ class BrowserEgressProxy:
         ):
             raise BrowserEgressConfigurationError("bind_port must be in 1..65535")
         self._bind_port = bind_port
-        self._limits = limits or ProxyLimits()
+        if limits is None:
+            # A model proxy can stay silent for tens of seconds while the
+            # provider thinks; the idle window is bounded by the run's own
+            # wall-clock budget (never less than the old 5s floor) so a slow
+            # upstream is not mistaken for a dead tunnel.
+            wall = canonical["budgets"]["wall_clock_sec"]
+            limits = ProxyLimits(idle_timeout_sec=max(5.0, min(60.0, float(wall))))
+        self._limits = limits
         self._resolver = resolver or _default_resolver
         self._connector = connector or _default_connector
         self._clock = clock

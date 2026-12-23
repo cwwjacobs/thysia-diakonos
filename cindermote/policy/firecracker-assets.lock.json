@@ -16,9 +16,9 @@
   },
   "browser_rootfs": {
     "path": "images/browser-rootfs.ext4",
-    "sha256": "310193bcd5cab8003ac81eabbf081bad0ca9198ca089c5946a588b84c76f38bf",
+    "sha256": "e00b0d1b46eb96c7d082beb8846eaec75182392f228a0714742d9aaf3f054460",
     "build_receipt_path": "images/browser-rootfs.receipt.json",
-    "build_receipt_sha256": "6e9aa99ce4bbf4ed66f0296ddb7a5cab2e0f9c1e462c021f51d9452f98f5ed4a",
+    "build_receipt_sha256": "e6d0883f3de37571c5a3070576247ddb33b68f28e1925d994eb0b9257d17854a",
     "required_receipt_schema": "cindermote.browser-rootfs/v1",
     "source_date_epoch": 1792152000,
     "filesystem_uuid": "7a1c357e-64a8-4ef8-9cb1-7a2fd676dd10",

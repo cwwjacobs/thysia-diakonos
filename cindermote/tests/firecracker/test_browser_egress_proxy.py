@@ -563,6 +563,13 @@ class BrowserEgressConnectTests(unittest.TestCase):
         self.assertEqual(adapted["connect_authority"], "example.com:8443")
         self.assertIsNone(adapted["web_origin"])
 
+    def test_idle_window_follows_the_run_wall_budget(self) -> None:
+        request = make_probe_request("https://example.com/", budgets={"wall_clock_sec": 42})
+        proxy = _proxy(request)
+        self.assertEqual(proxy._limits.idle_timeout_sec, 42.0)
+        explicit = _proxy(request, limits=ProxyLimits(idle_timeout_sec=7))
+        self.assertEqual(explicit._limits.idle_timeout_sec, 7.0)
+
     def test_connect_without_host_header_is_accepted_from_the_target(self) -> None:
         # Python's http.client sends no Host header on CONNECT; the authority
         # form in the request target is the only source of the host.

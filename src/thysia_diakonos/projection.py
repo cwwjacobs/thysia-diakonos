@@ -18,6 +18,8 @@ def _verdict(envelope: dict[str, Any]) -> str:
         return "RUN_FAILED"
     if checks["failed"]:
         return "RUN_FAILED"
+    if any(event["code"] == "RUN_HELD" for event in envelope["events"]):
+        return "INCONCLUSIVE"
     required = {"ARTIFACT_SEALED", "ARTIFACT_HASH_VERIFIED", "REQUEST_SCHEMA_VALID", "POLICY_EVALUATED", "EVIDENCE_INTEGRITY"}
     if not required.issubset(checks["executed"]):
         return "INCONCLUSIVE"

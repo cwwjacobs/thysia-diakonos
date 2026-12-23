@@ -160,6 +160,10 @@ def map_receipt_to_outcome(receipt: dict[str, Any], run_id: str) -> Outcome:
         )
     if execution != "COMPLETE":
         log.append("RUN_FAILED", "HOST_ENFORCED", "CONTROLLER", "FAIL_CLOSED", {"execution_status": execution or "UNKNOWN"})
+    elif gate == "EVALUATION_INCOMPLETE":
+        # A soft finding (or another unsettled check) needs a human; that is a
+        # hold, not an evidence failure.
+        log.append("RUN_HELD", "HOST_ENFORCED", "CONTROLLER", "OBSERVE", {"gate_decision": gate})
     if cleanup == "VERIFIED":
         log.append("TEARDOWN_VERIFIED", "HOST_ENFORCED", "RUNTIME", "ALLOW", {"verified": True})
     if gate == "ALLOW":
@@ -183,7 +187,7 @@ def map_receipt_to_outcome(receipt: dict[str, Any], run_id: str) -> Outcome:
         events=log.events,
         findings=findings,
         artifacts=[],
-        checks={"executed": checks_executed, "not_executed": not_executed, "failed": [] if gate != "EVALUATION_INCOMPLETE" else ["EVIDENCE_INTEGRITY"]},
+        checks={"executed": checks_executed, "not_executed": not_executed, "failed": []},
         limitations=[
             "NO_GLOBAL_SAFETY_CLAIM",
             "DETECTION_EFFICACY_UNMEASURED",

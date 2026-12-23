@@ -13,7 +13,7 @@ from .secretstream import ABYTES, HEADER_BYTES, EncryptedChunk, PushStream, memz
 
 SUITE_ID = "HPKE-0020-0001-0003+SECRETSTREAM-XCHACHA20POLY1305"
 ZERO_HASH = "0" * 64
-RECORD_TYPES = frozenset({"initial_prompt", "model_response", "tool_proposal", "broker_denial", "tool_result", "guest_status", "guest_halt"})
+RECORD_TYPES = frozenset({"initial_prompt", "model_response", "tool_proposal", "broker_denial", "tool_result", "profile_analysis", "guest_status", "guest_halt"})
 
 
 class EvidenceError(ValueError):

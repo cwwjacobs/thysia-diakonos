@@ -197,9 +197,28 @@ Implemented in the vendored tree (`cindermote/`):
 - Live MCP execution stays disabled (`GuestMCPController` stubs unchanged).
 - `CindermoteEngine` submits `mcp-server` media as an `mcp-profile` target.
 
-Verified: 581 passed, 3 skipped, 348 subtests (8 new tests). A live
-profile scan is pending: it needs root (the sudo password changed) and a guest
-rootfs rebuild with a deliberate re-pin.
+Verified: 581 passed, 3 skipped, 348 subtests (8 new tests).
+
+Live profile scans then ran through the real engine and exposed four more
+defects, each fixed:
+
+1. `profile_analysis` was not in the evidence record-type vocabulary and the
+   sealed bundle failed validation - added to `RECORD_TYPES`.
+2. The egress tunnel's fixed 5 s idle window killed slow model calls
+   (`RemoteDisconnected` at ~5.3 s) - the idle window now follows the run's
+   wall-clock budget (host-side only).
+3. The reasoning model spent the whole 2048-token request budget on reasoning
+   (`finish_reason: length`, no tool calls) - the guest per-request cap is now
+   4096 tokens with a 50 s call timeout and an explicit "act, do not
+   deliberate" task line.
+4. A soft-finding hold was being projected as `RUN_FAILED` with a fabricated
+   `EVIDENCE_INTEGRITY` failure - a hold now emits `RUN_HELD` and projects as
+   `INCONCLUSIVE` with no failed checks.
+
+Last live result (`run_81a83a0f144ef18d`): MCP profile artifact, guest
+`COMPLETE`, model reviewed the profile and flagged the declared shell tool,
+gate held for human review, projection `INCONCLUSIVE`, teardown verified.
+Executing an MCP server remains disabled.
 
 ## 7. Reuse decision: the Gym
 

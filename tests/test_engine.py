@@ -112,4 +112,11 @@ def test_receipt_mapping_records_failure() -> None:
     outcome = map_receipt_to_outcome(_receipt("EVALUATION_INCOMPLETE", execution="INFRASTRUCTURE_FAILED", cleanup="UNVERIFIED"), "run_" + "f" * 16)
     assert any(event["code"] == "RUN_FAILED" for event in outcome.events)
     assert outcome.teardown_verified is False
-    assert outcome.checks["failed"] == ["EVIDENCE_INTEGRITY"]
+    assert outcome.checks["failed"] == []
+
+
+def test_receipt_mapping_reports_a_hold_without_an_evidence_failure() -> None:
+    outcome = map_receipt_to_outcome(_receipt("EVALUATION_INCOMPLETE"), "run_" + "8" * 16)
+    assert any(event["code"] == "RUN_HELD" for event in outcome.events)
+    assert not any(event["code"] == "RUN_FAILED" for event in outcome.events)
+    assert outcome.checks["failed"] == []
