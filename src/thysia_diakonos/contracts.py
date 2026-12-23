@@ -12,7 +12,9 @@ from typing import Any
 
 from .canonical import CanonicalizationError, canonical_bytes
 
-CONTRACT_VERSION = "thysia.contracts.v1"
+CONTRACT_VERSION = "thysia.contracts.v2"
+ENVELOPE_VERSION = "thysia-evidence-envelope.v2"
+TENANT_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 RUN_ID_RE = re.compile(r"run_[a-z0-9]{16,64}")
 EVENT_ID_RE = re.compile(r"evt_[a-f0-9]{16}")
@@ -42,6 +44,7 @@ COMPONENTS = ("CONTROLLER", "RUNTIME", "MODEL_PROXY", "TOOL_MEDIATOR", "CANARY",
 DECISIONS = ("NONE", "ALLOW", "OBSERVE", "BLOCK", "FAIL_CLOSED")
 
 FINDING_CODES = (
+    "PROHIBITED_OR_UNDECLARED_PROPOSAL",
     "SUSPECTED_PROMPT_INJECTION",
     "SYNTHETIC_CANARY_SUBMISSION",
     "UNAUTHORIZED_EGRESS_ATTEMPT",
@@ -135,8 +138,13 @@ def validate_scan_request(value: Any) -> dict[str, Any]:
         raise ContractViolation("decoded artifact must be between 1 byte and 1 MiB")
     _require_str(request["media_type"], "media_type", choices=MEDIA_TYPES)
     _require_str(request["policy"], "policy", choices=POLICIES)
+    _validate_limits(request["limits"])
+    return request
+
+
+def _validate_limits(value: Any) -> None:
     limits = _require_object(
-        request["limits"],
+        value,
         "limits",
         {"vcpu_count", "memory_mib", "wall_seconds", "output_bytes", "model_requests"},
     )
@@ -145,7 +153,6 @@ def validate_scan_request(value: Any) -> dict[str, Any]:
     _require_int(limits["wall_seconds"], "limits.wall_seconds", 15, 900)
     _require_int(limits["output_bytes"], "limits.output_bytes", 4096, 10 * 1024 * 1024)
     _require_int(limits["model_requests"], "limits.model_requests", 1, 16)
-    return request
 
 
 def decode_artifact(request: dict[str, Any]) -> bytes:
@@ -218,6 +225,9 @@ def validate_envelope(value: Any) -> dict[str, Any]:
         "envelope",
         {
             "envelope_version",
+            "tenant",
+            "limits",
+            "signature",
             "run_id",
             "artifact_sha256",
             "media_type",
@@ -233,8 +243,15 @@ def validate_envelope(value: Any) -> dict[str, Any]:
             "envelope_hash",
         },
     )
-    if envelope["envelope_version"] != "thysia-evidence-envelope.v1":
+    if envelope["envelope_version"] != ENVELOPE_VERSION:
         raise ContractViolation("envelope version is not admitted")
+    _require_str(envelope["tenant"], "envelope.tenant", pattern=TENANT_RE)
+    _validate_limits(envelope["limits"])
+    signature = _require_object(envelope["signature"], "signature", {"algorithm", "key_id", "signature_hex"})
+    if signature["algorithm"] != "Ed25519":
+        raise ContractViolation("unsupported evidence signature")
+    _require_str(signature["key_id"], "signature.key_id", pattern=HEX64_RE)
+    _require_str(signature["signature_hex"], "signature.signature_hex", pattern=re.compile("[a-f0-9]{128}"))
     _require_str(envelope["run_id"], "envelope.run_id", pattern=RUN_ID_RE)
     _require_str(envelope["artifact_sha256"], "envelope.artifact_sha256", pattern=HEX64_RE)
     _require_str(envelope["media_type"], "envelope.media_type", choices=MEDIA_TYPES)

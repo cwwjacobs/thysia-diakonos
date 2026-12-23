@@ -5,6 +5,7 @@ import copy
 import json
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from thysia_diakonos.contracts import ContractViolation
 from thysia_diakonos.engine import FixtureEngine
@@ -12,6 +13,8 @@ from thysia_diakonos.evidence import assemble_envelope
 from thysia_diakonos.projection import project_trusted_result
 from thysia_diakonos.verify import compare_projection, main, replay_projection
 
+KEY = Ed25519PrivateKey.generate()
+PUBLIC = KEY.public_key()
 RUN = "run_" + "a" * 16
 
 
@@ -30,6 +33,8 @@ def _documents(artifact: bytes = b"hello"):
     outcome = FixtureEngine().inspect(request, RUN)
     envelope = assemble_envelope(
         run_id=RUN,
+        tenant="default",
+        signing_key=KEY,
         request=request,
         outcome={
             "engine": outcome.engine,
@@ -46,8 +51,8 @@ def _documents(artifact: bytes = b"hello"):
 
 def test_projection_replays_exactly() -> None:
     envelope, projection = _documents()
-    assert replay_projection(envelope) == projection
-    report = compare_projection(envelope, projection)
+    assert replay_projection(envelope, PUBLIC) == projection
+    report = compare_projection(envelope, projection, PUBLIC)
     assert report["match"] is True
     assert report["expected_projection_sha256"] == report["received_projection_sha256"]
 
@@ -56,7 +61,7 @@ def test_changed_projection_does_not_match() -> None:
     envelope, projection = _documents()
     tampered = copy.deepcopy(projection)
     tampered["verdict"] = "VIOLATION_OBSERVED"
-    report = compare_projection(envelope, tampered)
+    report = compare_projection(envelope, tampered, PUBLIC)
     assert report["match"] is False
     assert report["expected_projection_sha256"] != report["received_projection_sha256"]
 
@@ -66,7 +71,7 @@ def test_tampered_envelope_is_rejected() -> None:
     tampered = copy.deepcopy(envelope)
     tampered["checks"]["executed"] = []
     with pytest.raises(ContractViolation):
-        compare_projection(tampered, projection)
+        compare_projection(tampered, projection, PUBLIC)
 
 
 def test_cli_exit_codes(tmp_path, capsys) -> None:
@@ -76,12 +81,35 @@ def test_cli_exit_codes(tmp_path, capsys) -> None:
     envelope_path.write_text(json.dumps(envelope))
     projection_path.write_text(json.dumps(projection))
 
-    assert main(["--envelope", str(envelope_path), "--projection", str(projection_path)]) == 0
+    from cryptography.hazmat.primitives import serialization
+    key_path = tmp_path / "issuer.pub"
+    key_path.write_bytes(PUBLIC.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+    args = ["--envelope", str(envelope_path), "--projection", str(projection_path)]
+    assert main(args) == 2
+    assert json.loads(capsys.readouterr().out)["ok"] is False
+    args += ["--public-key", str(key_path)]
+    assert main(args) == 0
     assert json.loads(capsys.readouterr().out)["ok"] is True
 
     projection["verdict"] = "RUN_FAILED"
     projection_path.write_text(json.dumps(projection))
-    assert main(["--envelope", str(envelope_path), "--projection", str(projection_path)]) == 1
+    assert main(args) == 1
 
     envelope_path.write_text("{not json")
-    assert main(["--envelope", str(envelope_path)]) == 2
+    assert main(args) == 2
+
+
+def test_rehashed_documents_cannot_change_the_signed_result():
+    from thysia_diakonos.evidence import envelope_hash
+
+    envelope, original = _documents(b"HOSTILE_CANARY")
+    assert original["verdict"] == "VIOLATION_OBSERVED"
+    clean, _ = _documents()
+    envelope["findings"] = clean["findings"]
+    envelope["events"] = clean["events"]
+    envelope["event_chain_head"] = clean["event_chain_head"]
+    envelope["envelope_hash"] = envelope_hash(envelope)
+    projection = project_trusted_result(envelope, teardown_verified=True)
+    assert projection["verdict"] == "NO_CHECKED_VIOLATIONS_OBSERVED"
+    with pytest.raises(ContractViolation, match="signature"):
+        compare_projection(envelope, projection, PUBLIC)

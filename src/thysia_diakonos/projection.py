@@ -20,8 +20,19 @@ def _verdict(envelope: dict[str, Any]) -> str:
         return "RUN_FAILED"
     if any(event["code"] == "RUN_HELD" for event in envelope["events"]):
         return "INCONCLUSIVE"
-    required = {"ARTIFACT_SEALED", "ARTIFACT_HASH_VERIFIED", "REQUEST_SCHEMA_VALID", "POLICY_EVALUATED", "EVIDENCE_INTEGRITY"}
-    if not required.issubset(checks["executed"]):
+    required = {
+        "ARTIFACT_SEALED", "ARTIFACT_HASH_VERIFIED", "REQUEST_SCHEMA_VALID",
+        "POLICY_EVALUATED", "EVIDENCE_INTEGRITY", "TEARDOWN",
+    }
+    completed = any(
+        event["code"] == "RUN_COMPLETED" and event["decision"] == "ALLOW"
+        for event in envelope["events"]
+    )
+    explicit_result = any(
+        finding["code"] == "NO_CHECKED_VIOLATION_EVIDENCE" and finding["status"] == "NO_EVIDENCE_OBSERVED"
+        for finding in findings
+    )
+    if not (completed and explicit_result and required.issubset(checks["executed"])):
         return "INCONCLUSIVE"
     return "NO_CHECKED_VIOLATIONS_OBSERVED"
 

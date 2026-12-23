@@ -18,6 +18,14 @@ class CanonicalizationError(ValueError):
     pass
 
 
+def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject duplicate keys before a JSON decoder can silently pick a value."""
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate JSON field")
+    return result
+
+
 def _validate(value: Any, path: str = "$") -> None:
     if value is None or isinstance(value, (str, bool)):
         if isinstance(value, str):

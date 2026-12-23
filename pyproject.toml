@@ -9,7 +9,7 @@ description = "Hosted artifact inspection: signed evidence for untrusted agent m
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Proprietary" }
-dependencies = []
+dependencies = ["cryptography>=41"]
 
 [project.optional-dependencies]
 test = ["pytest"]

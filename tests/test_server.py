@@ -20,7 +20,7 @@ MISSING_RUN = "run_" + "0" * 16
 
 
 @contextmanager
-def running_api(tmp_path, tokens=None, *, credits: int = 1000, admin_token=None, stripe_secret=None):
+def running_api(tmp_path, tokens=None, *, credits: int = 1000, admin_token=None, stripe_secret=None, packs=None):
     tokens = tokens or {TOKEN: "default"}
     store = RunStore(tmp_path / "runs.db")
     if credits:
@@ -34,6 +34,7 @@ def running_api(tmp_path, tokens=None, *, credits: int = 1000, admin_token=None,
         port=0,
         admin_token=admin_token,
         stripe_webhook_secret=stripe_secret,
+        stripe_packs=packs,
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -186,13 +187,23 @@ def test_admin_can_grant_credits(tmp_path) -> None:
         assert status == 400
 
 
+def checkout_session(**changes):
+    return {
+        "object": "checkout.session", "id": "cs_example", "created": int(time.time()),
+        "mode": "payment", "payment_status": "paid", "payment_intent": "pi_example",
+        "amount_total": 2500, "currency": "usd", "metadata": {"tenant": "default", "credits": "25"},
+        **changes,
+    }
+
+
 def test_stripe_webhook_grants_once(tmp_path) -> None:
     secret = "whsec_test_secret"
-    with running_api(tmp_path, credits=0, stripe_secret=secret) as (base, _):
+    with running_api(tmp_path, credits=0, stripe_secret=secret, packs={"usd:2500": 25}) as (base, _):
         event = {
             "id": "evt_test_1",
             "type": "checkout.session.completed",
-            "data": {"object": {"metadata": {"tenant": "default", "credits": "25"}}},
+            "livemode": True,
+            "data": {"object": checkout_session()},
         }
         raw = json.dumps(event).encode()
         timestamp = int(time.time())
@@ -236,3 +247,73 @@ def test_tenants_are_isolated(tmp_path) -> None:
         service.wait_until_idle()
         status, envelope = call(f"{base}/api/v1/runs/{payload['run_id']}/envelope", token=beta)
         assert status == 200 and envelope["previous_envelope_hash"] == "NONE"
+
+
+def test_checkout_requires_a_paid_matching_registered_purchase(tmp_path):
+    secret = "whsec_test_secret"
+    with running_api(tmp_path, credits=0, stripe_secret=secret, packs={"usd:2500": 25}) as (base, service):
+        def send(number, obj, kind="checkout.session.completed", live=True):
+            event = {"id": f"evt_{number}", "type": kind, "livemode": live, "data": {"object": obj}}
+            raw = json.dumps(event).encode()
+            timestamp = int(time.time())
+            sig = hmac.new(secret.encode(), f"{timestamp}.".encode() + raw, hashlib.sha256).hexdigest()
+            return call(f"{base}/api/v1/billing/webhook", method="POST", raw=raw, token=None,
+                        headers={"Stripe-Signature": f"t={timestamp},v1={sig}"})
+
+        intent = {"id": "pi_example", "metadata": checkout_session()["metadata"]}
+        assert send(1, intent, "payment_intent.succeeded")[1]["status"] == "ignored"
+        assert send(2, checkout_session(payment_status="unpaid"))[1]["status"] == "ignored"
+        assert send(3, checkout_session(mode="subscription"))[1]["status"] == "ignored"
+        assert send(4, checkout_session(), live=False)[0] == 400
+        for index, bad in enumerate((
+            {"amount_total": 100}, {"amount_total": True}, {"currency": "eur"},
+            {"metadata": {"tenant": "default", "credits": "100000"}},
+            {"metadata": {"tenant": "absent", "credits": "25"}},
+            {"payment_intent": None}, {"created": None}, {"id": ""}, {"metadata": None},
+        )):
+            assert send(10 + index, checkout_session(**bad))[0] == 400
+        assert service.store.balance("default") == service.store.balance("absent") == 0
+        assert service.store.ledger("default") == []
+
+        paid = checkout_session()
+        assert send(20, paid, "checkout.session.async_payment_succeeded")[1]["balance"] == 25
+        assert send(21, paid)[1]["status"] == "duplicate"
+        assert send(22, {**paid, "id": "cs_other"})[1]["status"] == "duplicate"
+        assert send(23, {**paid, "payment_intent": "pi_other"})[1]["status"] == "duplicate"
+        assert send(24, intent, "payment_intent.succeeded")[1]["status"] == "ignored"
+        assert len(service.store.ledger("default")) == 1
+        assert service.store.balance("default") == 25
+
+
+def test_webhook_requires_pack_configuration(tmp_path):
+    with running_api(tmp_path, credits=0, stripe_secret="whsec_test") as (base, service):
+        assert call(f"{base}/api/v1/billing/webhook", method="POST", body={}, token=None)[0] == 503
+        assert not service.store.ledger("default")
+
+
+def test_unsupported_targets_refused_before_debit(tmp_path):
+    with running_api(tmp_path, credits=1) as (base, service):
+        for media in ("opaque", "package"):
+            body = dict(scan_body(), media_type=media)
+            assert call(f"{base}/api/v1/runs", method="POST", body=body)[0] == 400
+        assert service.store.balance("default") == 1
+        assert service.store.list_runs() == []
+
+
+def test_replay_and_projection_require_pinned_service_signature(tmp_path):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    with running_api(tmp_path) as (base, service):
+        _, payload = call(f"{base}/api/v1/runs", method="POST", body=scan_body())
+        service.wait_until_idle()
+        url = f"{base}/api/v1/runs/{payload['run_id']}"
+        _, contract = call(f"{base}/api/v1/contract")
+        _, envelope = call(f"{url}/envelope")
+        assert contract["documents"]["evidence_envelope"] == envelope["envelope_version"]
+        assert envelope["tenant"] == "default"
+        assert envelope["limits"] == scan_body()["limits"]
+        service.public_key = Ed25519PrivateKey.generate().public_key()
+        assert call(f"{url}/envelope")[0] == 409
+        assert call(f"{url}/replay", method="POST")[0] == 409
+        assert call(f"{url}/projection")[0] == 409
+        assert call(url)[0] == 409

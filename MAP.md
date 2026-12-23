@@ -77,7 +77,7 @@ customer ──────────────►  service layer  ───
 | 1 | No contract-shaped output: no hash-chained `evidence_envelope`, no `trusted_projection`, no checks table | `agent_probe/receipt.py` | **service-side done** - Thysia Diakonos owns the contract; the Cindermote receipt is mapped conservatively in `engine.map_receipt_to_outcome` |
 | 2 | No `run_request` entry point (`scenario_uri`, `policy`, `limits`) - runtime driven by function args/CLI | `agent_probe/runner.py` | **done in the service** - `scan-request.v1` is validated and bounded |
 | 3 | No scenario / tool-surface registry | `agent_probe/`, `mote/` | open |
-| 4 | No policy-replay record bound to the receipt | `gate/policy_gate.py` | **partially done in the service** - the projection replays exactly from the envelope (`thysia-verify`, `POST .../replay`); replaying the engine's *policy decisions* is still open |
+| 4 | No policy-replay record bound to the receipt | `gate/policy_gate.py` | **partially done in the service** - the projection replays exactly from the envelope (`thysia-diakonos-verify`, `POST .../replay`); replaying the engine's *policy decisions* is still open |
 | 5 | No `checks.executed/not_executed/failed` or `limitations` in customer output | `agent_probe/receipt.py` | **done in the service** - projection carries the checks table and limitations |
 | 6 | Receipts HMAC-only, not third-party verifiable | `agent_probe/contract.py` | **fixed - detached Ed25519 notary, see below** |
 | 7 | No run store / envelope chaining | - | **done in the service** - SQLite index + `previous_envelope_hash` chain |
@@ -105,17 +105,17 @@ Verified: 572 passed, 3 skipped, 348 subtests; `ruff` and `mypy` clean.
 
 ### The Thysia Diakonos API
 
-Built in this repository (stdlib-only, Python >= 3.11):
+The current service uses Python 3.11+ and cryptography for Ed25519 signing.
 
 - `src/thysia_diakonos/canonical.py` - canonical JSON + SHA-256.
-- `src/thysia_diakonos/contracts.py` - closed v1 wire contracts: `scan-request.v1`,
-  `thysia-event.v1`, `thysia-finding.v1`, `thysia-evidence-envelope.v1`,
+- `src/thysia_diakonos/contracts.py` - closed wire contracts including `scan-request.v1`,
+  `thysia-event.v1`, `thysia-finding.v1`, `thysia-evidence-envelope.v2`,
   `thysia-trusted-projection.v1`; strict key sets, enums, bounds.
 - `src/thysia_diakonos/events.py` - append-only hash-chained event log.
 - `src/thysia_diakonos/evidence.py` - envelope assembly and verification
-  (hash, event chain, contiguous sequence).
+  with an externally pinned Ed25519 key, recomputed hashes and event links.
 - `src/thysia_diakonos/projection.py` - trusted projection derivation.
-- `src/thysia_diakonos/store.py` - SQLite index (discardable, rebuildable from envelopes).
+- `src/thysia_diakonos/store.py` - durable SQLite run, billing and credit ledger storage.
 - `src/thysia_diakonos/service.py` - run queue and orchestration.
 - `src/thysia_diakonos/engine.py` - `FixtureEngine` (explicitly not containment)
   and `CindermoteEngine` (real runtime, fails closed on missing prerequisites)
@@ -123,7 +123,7 @@ Built in this repository (stdlib-only, Python >= 3.11):
 - `src/thysia_diakonos/server.py` - bearer-authenticated JSON API.
 - `Dockerfile`, `pyproject.toml`, `tests/`.
 
-Verified: 31 tests pass; CLI smoke test submitted a canary artifact and served
+An earlier v1 CLI smoke test submitted a canary artifact and served
 a `VIOLATION_OBSERVED` projection with a chained envelope hash. Tenant
 isolation is tested: a second tenant gets 404 for another tenant's run and its
 own chain starts at `NONE`.
@@ -215,7 +215,7 @@ defects, each fixed:
    `EVIDENCE_INTEGRITY` failure - a hold now emits `RUN_HELD` and projects as
    `INCONCLUSIVE` with no failed checks.
 
-Live results:
+Historical v1 results follow. The previous adapter recorded the requested policy without enforcing it. Neither result establishes capability-bound enforcement. Current Cindermote accepts only observe.
 
 | Run | Profile | Policy | Projection |
 |---|---|---|---|
@@ -234,7 +234,7 @@ Gym's exercise domain and its token/credit semantics. Thysia Diakonos implements
 same primitives cleanly: bearer auth with per-tenant tokens, SQLite run index,
 per-tenant envelope chain, signed evidence, a credit ledger charged one credit
 per run, an admin grant endpoint, and a Stripe-signature-verified webhook with
-event deduplication.
+transactional event, session and payment deduplication for paid Checkout packs.
 
 ## 8. Open decisions
 

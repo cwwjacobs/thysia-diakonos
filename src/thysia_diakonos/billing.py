@@ -1,20 +1,18 @@
-"""Stripe-style webhook verification and credit grant parsing.
-
-Only the pieces the service needs are implemented: the ``Stripe-Signature``
-HMAC scheme (``t=<timestamp>,v1=<hex>``) and the two event types that grant
-credits. Nothing here trusts the event payload until the signature over the
-exact raw body has been verified.
-"""
+"""Raw Stripe signature verification and exact-price Checkout fulfillment."""
 
 from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 import time
+from dataclasses import dataclass
 from typing import Any
 
+from .contracts import TENANT_RE
+
 TOLERANCE_SECONDS = 300
-GRANTING_EVENTS = ("checkout.session.completed", "payment_intent.succeeded")
+CHECKOUT_EVENTS = ("checkout.session.completed", "checkout.session.async_payment_succeeded")
 MAX_CREDITS = 100000
 
 
@@ -22,20 +20,27 @@ class BillingError(ValueError):
     pass
 
 
-def parse_signature(header: str) -> tuple[int, list[str]]:
-    timestamp: int | None = None
-    signatures: list[str] = []
-    for item in header.split(","):
-        name, separator, value = item.strip().partition("=")
-        if not separator:
-            continue
-        if name == "t" and value.isdigit():
-            timestamp = int(value)
-        elif name == "v1" and value:
-            signatures.append(value)
-    if timestamp is None or not signatures:
-        raise BillingError("Stripe-Signature is missing t or v1")
-    return timestamp, signatures
+@dataclass(frozen=True)
+class Purchase:
+    event_id: str
+    session_id: str
+    session_created: int
+    payment_id: str
+    tenant: str
+    credits: int
+
+
+def validate_packs(packs: Any) -> dict[str, int]:
+    """An operator supplies an exact currency:minor-units -> credits table."""
+    if not isinstance(packs, dict) or not packs:
+        raise BillingError("Stripe packs must be a nonempty JSON object")
+    for price, credits in packs.items():
+        if (
+            not isinstance(price, str) or not re.fullmatch(r"[a-z]{3}:[1-9][0-9]{0,11}", price)
+            or type(credits) is not int or not 1 <= credits <= MAX_CREDITS
+        ):
+            raise BillingError("invalid Stripe price or credit count")
+    return dict(packs)
 
 
 def verify_signature(
@@ -46,50 +51,63 @@ def verify_signature(
     tolerance_seconds: int = TOLERANCE_SECONDS,
     now: float | None = None,
 ) -> bool:
-    """Return True only for a fresh, correct HMAC over ``t.payload``."""
-
-    if not isinstance(secret, str) or not secret:
+    """Accept only a fresh signature over the original bytes, including during rotation."""
+    if not isinstance(secret, str) or not secret or not isinstance(header, str) or not header.isascii():
         return False
-    try:
-        timestamp, signatures = parse_signature(header)
-    except BillingError:
-        return False
+    timestamp = None
+    signatures = []
+    for item in header.split(","):
+        name, _, value = item.strip().partition("=")
+        if name == "t":
+            if timestamp is not None or not re.fullmatch(r"[0-9]{1,12}", value):
+                return False
+            timestamp = value
+        elif name == "v1" and re.fullmatch(r"[0-9a-f]{64}", value):
+            signatures.append(value)
     current = time.time() if now is None else now
-    if abs(current - timestamp) > tolerance_seconds:
+    if timestamp is None or abs(current - int(timestamp)) > tolerance_seconds:
         return False
-    expected = hmac.new(
-        secret.encode("utf-8"),
-        str(timestamp).encode("ascii") + b"." + payload,
-        hashlib.sha256,
-    ).hexdigest()
+    expected = hmac.new(secret.encode(), timestamp.encode("ascii") + b"." + payload, hashlib.sha256).hexdigest()
     return any(hmac.compare_digest(expected, candidate) for candidate in signatures)
 
 
-def parse_grant_event(event: Any) -> tuple[str, str, int]:
-    """Return (event_id, tenant, credits) for a verified event payload."""
+def _id(value: Any, prefix: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(prefix + r"_[a-zA-Z0-9_]{1,250}", value):
+        raise BillingError("invalid Stripe identifier")
+    return value
 
-    if not isinstance(event, dict):
-        raise BillingError("event must be an object")
-    event_id = event.get("id")
-    event_type = event.get("type")
-    if not isinstance(event_id, str) or not 1 <= len(event_id) <= 128:
-        raise BillingError("event id is invalid")
-    if event_type not in GRANTING_EVENTS:
-        raise BillingError("event type does not grant credits")
+
+def parse_grant_event(event: Any, packs: dict[str, int], *, livemode: bool) -> Purchase | None:
+    """Parse an authenticated snapshot. Ignore unrelated events and pending payments."""
+    if not isinstance(event, dict) or not isinstance(event.get("type"), str):
+        raise BillingError("invalid event")
+    if event["type"] not in CHECKOUT_EVENTS:
+        return None
+    event_id = _id(event.get("id"), "evt")
+    if event.get("livemode") is not livemode:
+        raise BillingError("unexpected Stripe environment")
     data = event.get("data")
-    if not isinstance(data, dict) or not isinstance(data.get("object"), dict):
-        raise BillingError("event data is invalid")
-    metadata = data["object"].get("metadata")
-    if not isinstance(metadata, dict):
-        raise BillingError("event metadata is missing")
+    session = data.get("object") if isinstance(data, dict) else None
+    if not isinstance(session, dict) or session.get("object") != "checkout.session":
+        raise BillingError("expected a Checkout Session")
+    if session.get("mode") != "payment" or session.get("payment_status") != "paid":
+        return None
+    session_id = _id(session.get("id"), "cs")
+    created = session.get("created")
+    if type(created) is not int or not 0 < created < 1 << 53:
+        raise BillingError("invalid session creation time")
+    intent = session.get("payment_intent")
+    payment_id = _id(intent.get("id") if isinstance(intent, dict) else intent, "pi")
+    total, currency = session.get("amount_total"), session.get("currency")
+    if type(total) is not int or total <= 0 or not isinstance(currency, str):
+        raise BillingError("invalid payment amount or currency")
+    credits = packs.get(f"{currency}:{total}")
+    if credits is None:
+        raise BillingError("payment amount and currency do not match a configured pack")
+    metadata = session.get("metadata")
+    if not isinstance(metadata, dict) or metadata.get("credits") != str(credits):
+        raise BillingError("metadata does not match the paid pack")
     tenant = metadata.get("tenant")
-    credits = metadata.get("credits")
-    if not isinstance(tenant, str) or not tenant:
-        raise BillingError("metadata.tenant is missing")
-    try:
-        amount = int(str(credits))
-    except (TypeError, ValueError) as exc:
-        raise BillingError("metadata.credits is not an integer") from exc
-    if not 1 <= amount <= MAX_CREDITS:
-        raise BillingError("metadata.credits is out of range")
-    return event_id, tenant, amount
+    if not isinstance(tenant, str) or not TENANT_RE.fullmatch(tenant):
+        raise BillingError("invalid tenant")
+    return Purchase(event_id, session_id, created, payment_id, tenant, credits)

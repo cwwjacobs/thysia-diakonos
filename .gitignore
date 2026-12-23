@@ -8,3 +8,7 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+*.db-journal
+*.pem
+*.key
+.env
