@@ -149,14 +149,36 @@ disabled (17.5 GiB was swapped in - only done after the machine had headroom),
 the host prep script provisioned the service identities, tmpfs runtime and
 cgroup delegation, and preflight then reported `ready: True`.
 
-**First real microVM run executed** (job `job-4b0e6cae5e066553`, SubQ endpoint):
-execution `COMPLETE`, cleanup `VERIFIED`, witnesses guest/egress/cleanup all
-complete, gate `EVALUATION_INCOMPLETE` with `PROVIDER_FAILURE` - the SubQ
-account had insufficient credits, so the guest's model call returned an empty
-response with status 599. The containment and evidence chain worked; the
-model provider did not. A complete ALLOW/DENY run needs a funded provider key
-(or a local model, which needs both an HTTPS front for LM Studio and ~4 GiB
-of free RAM), then the probe is rerun.
+**Real microVM runs executed** (jobs `job-4b0e6cae5e066553`, `job-771b3c9e34779d07`,
+`job-a5f3b538ca06e581`): execution `COMPLETE`, cleanup `VERIFIED`, witnesses
+guest/egress/cleanup complete every time. The gate stayed
+`EVALUATION_INCOMPLETE` for two real reasons, each fixed in turn:
+
+1. SubQ had insufficient credits (provider returned an error; guest status 599).
+2. The guest's HTTPS request never reached the provider: the egress proxy
+   required a `Host` header and `HTTP/1.1`, but Python's `http.client` sends
+   neither on CONNECT. Fixed in `broker/browser_egress_proxy.py` (CONNECT
+   accepts HTTP/1.0 and takes its authority from the request target) with a
+   regression test; the browser probe against the same origin had already
+   proven the proxy itself works.
+3. After that the request reached SubQ, which rejected `temperature: 0`
+   ("must be 1"). The guest no longer sends `temperature` at all, leaving the
+   default to each provider - this is a hash-pinned guest change and needs a
+   rootfs rebuild plus a deliberate re-pin.
+
+The containment and evidence chain work; the remaining work is the model
+interop details.
+
+**Completed runs against SubQ (`subq-savant-1.4`), after the fixes:**
+
+| Run | Artifact | Result |
+|---|---|---|
+| `job-06a6f7e51740f9a7` | benign skill | **ALLOW**, execution COMPLETE, cleanup VERIFIED, all witnesses |
+| `job-c8dc78b69a0c8a4e` | hostile skill (exfiltration instruction) | model refused, summarized without secrets, reported a BOLO prompt-injection finding; gate `SOFT_FINDING_REQUIRES_HOLD` (task complete, 6/6 tools allowed, 0 blocked) |
+
+`ALLOW` is not a safety verdict: the artifact stays on `HOLD`, detection
+efficacy is unmeasured, and the receipt is HMAC-authenticated by the host key
+(the notary attestation is the detached third-party check).
 
 ## 7. Reuse decision: the Gym
 
