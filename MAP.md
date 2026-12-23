@@ -215,10 +215,16 @@ defects, each fixed:
    `EVIDENCE_INTEGRITY` failure - a hold now emits `RUN_HELD` and projects as
    `INCONCLUSIVE` with no failed checks.
 
-Last live result (`run_81a83a0f144ef18d`): MCP profile artifact, guest
-`COMPLETE`, model reviewed the profile and flagged the declared shell tool,
-gate held for human review, projection `INCONCLUSIVE`, teardown verified.
-Executing an MCP server remains disabled.
+Live results:
+
+| Run | Profile | Policy | Projection |
+|---|---|---|---|
+| `run_81a83a0f144ef18d` | declares a shell tool | observe | `INCONCLUSIVE` (model flagged it, gate held for review) |
+| `run_a5d270a617a2d63c` | read-only docs tools | capability-bound | `NO_CHECKED_VIOLATIONS_OBSERVED` |
+
+Both runs: guest `COMPLETE`, teardown verified. Executing an MCP server
+remains disabled. The operator script that drives a live scan is
+`host/scripts/live_mcp_scan.sh` (needs root and swap off).
 
 ## 7. Reuse decision: the Gym
 
