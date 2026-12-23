@@ -37,8 +37,8 @@ victim does the dangerous work, and only a signed account of it comes back.
 Every route except `/health` requires `Authorization: Bearer <token>`
 (at least 16 characters). Request bodies are capped at 2 MiB and never logged.
 
-Tokens map to tenants: set `THYSIA_API_TOKEN` for a single `default` tenant, or
-`THYSIA_TENANTS='{"alpha": "<token>", "beta": "<token>"}'` (or repeat
+Tokens map to tenants: set `THYSIA_DIAKONOS_API_TOKEN` for a single `default` tenant, or
+`THYSIA_DIAKONOS_TENANTS='{"alpha": "<token>", "beta": "<token>"}'` (or repeat
 `--tenant alpha=<token>`). Runs and the envelope hash chain are per tenant -
 one tenant can never read or chain onto another's evidence.
 
@@ -63,12 +63,12 @@ one tenant can never read or chain onto another's evidence.
 Every run costs one credit; a run without credits is refused with `402`. Tenants
 start at zero and are funded by the operator:
 
-- `POST /api/v1/admin/credits` with `THYSIA_ADMIN_TOKEN`
+- `POST /api/v1/admin/credits` with `THYSIA_DIAKONOS_ADMIN_TOKEN`
   (`Authorization: Bearer <admin token>`) grants credits.
 - `POST /api/v1/billing/webhook` accepts Stripe events
   (`checkout.session.completed`, `payment_intent.succeeded`) whose
   `Stripe-Signature` HMAC over the raw body verifies against
-  `THYSIA_STRIPE_WEBHOOK_SECRET`; the granted amount comes from
+  `THYSIA_DIAKONOS_STRIPE_WEBHOOK_SECRET`; the granted amount comes from
   `metadata.tenant` and `metadata.credits`. Event ids are deduplicated, so a
   retried webhook never grants twice.
 
@@ -78,7 +78,7 @@ The projection is a pure function of the envelope, so a buyer can check it
 without trusting the operator:
 
 ```sh
-thysia-verify --envelope envelope.json --projection projection.json
+thysia-diakonos-verify --envelope envelope.json --projection projection.json
 ```
 
 Exit codes: `0` match, `1` mismatch, `2` invalid document.
@@ -87,27 +87,27 @@ Exit codes: `0` match, `1` mismatch, `2` invalid document.
 
 - `cindermote` (default) - the real containment runtime. Requires
   `CINDERMOTE_ROOT` pointing at a Cindermote checkout, plus
-  `THYSIA_MODEL_ENDPOINT`, `THYSIA_MODEL_ID`, `THYSIA_API_KEY` and
+  `THYSIA_DIAKONOS_MODEL_ENDPOINT`, `THYSIA_DIAKONOS_MODEL_ID`, `THYSIA_DIAKONOS_API_KEY` and
   `CINDERMOTE_OBSERVER_KEY`. Anything missing fails the run closed with
   `ENGINE_UNAVAILABLE`; nothing is assumed.
 - `fixture` - deterministic demo engine for development and tests. It never
   executes the artifact and every envelope it produces carries
   `FIXTURE_ENGINE_NOT_CONTAINMENT`. It must be enabled explicitly
-  (`--allow-fixture-engine` or `THYSIA_ALLOW_FIXTURE_ENGINE=1`).
+  (`--allow-fixture-engine` or `THYSIA_DIAKONOS_ALLOW_FIXTURE_ENGINE=1`).
 
 ## Run
 
 ```sh
-export THYSIA_API_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-thysia --engine fixture --allow-fixture-engine --port 8781 --db thysia.db
+export THYSIA_DIAKONOS_API_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+thysia-diakonos --engine fixture --allow-fixture-engine --port 8781 --db thysia.db
 ```
 
 Container:
 
 ```sh
 docker build -t thysia-diakonos .
-docker run --rm -p 8781:8781 -e THYSIA_API_TOKEN=... -e THYSIA_ENGINE=fixture \
-  -e THYSIA_ALLOW_FIXTURE_ENGINE=1 -v thysia-data:/data thysia-diakonos
+docker run --rm -p 8781:8781 -e THYSIA_DIAKONOS_API_TOKEN=... -e THYSIA_DIAKONOS_ENGINE=fixture \
+  -e THYSIA_DIAKONOS_ALLOW_FIXTURE_ENGINE=1 -v thysia-data:/data thysia-diakonos
 ```
 
 ## Test

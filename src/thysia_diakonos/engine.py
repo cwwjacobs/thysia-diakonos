@@ -260,7 +260,7 @@ class CindermoteEngine:
         run_agent_probe = self._import_runner()
         missing = [
             name
-            for name in ("THYSIA_MODEL_ENDPOINT", "THYSIA_MODEL_ID", "THYSIA_API_KEY", "CINDERMOTE_OBSERVER_KEY")
+            for name in ("THYSIA_DIAKONOS_MODEL_ENDPOINT", "THYSIA_DIAKONOS_MODEL_ID", "THYSIA_DIAKONOS_API_KEY", "CINDERMOTE_OBSERVER_KEY")
             if not os.environ.get(name)
         ]
         if missing:
@@ -271,7 +271,7 @@ class CindermoteEngine:
         # Evidence is canonical and must be retained: quarantine and receipts
         # live in a durable directory, never in the disposable workspace.
         evidence_root = Path(
-            os.environ.get("THYSIA_EVIDENCE_DIR", str(Path.home() / ".local" / "share" / "thysia"))
+            os.environ.get("THYSIA_DIAKONOS_EVIDENCE_DIR", str(Path.home() / ".local" / "share" / "thysia"))
         ) / run_id
         quarantine_dir = evidence_root / "quarantine"
         receipt_dir = evidence_root / "receipts"
@@ -283,8 +283,8 @@ class CindermoteEngine:
             target.write_bytes(artifact)
             result = run_agent_probe(
                 target,
-                model=ModelConfig("openai-compatible", os.environ["THYSIA_MODEL_ID"], os.environ["THYSIA_MODEL_ENDPOINT"]),
-                api_key=bytearray(os.environ["THYSIA_API_KEY"].encode()),
+                model=ModelConfig("openai-compatible", os.environ["THYSIA_DIAKONOS_MODEL_ID"], os.environ["THYSIA_DIAKONOS_MODEL_ENDPOINT"]),
+                api_key=bytearray(os.environ["THYSIA_DIAKONOS_API_KEY"].encode()),
                 observer_key_path=os.environ["CINDERMOTE_OBSERVER_KEY"],
                 quarantine_public_key_path=os.environ.get("CINDERMOTE_QUARANTINE_PUBLIC_KEY", ""),
                 quarantine_dir=quarantine_dir,

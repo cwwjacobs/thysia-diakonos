@@ -52,7 +52,7 @@ def _load(path: str) -> Any:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="thysia-verify",
+        prog="thysia-diakonos-verify",
         description="Verify a Thysia envelope and replay its trusted projection offline.",
     )
     parser.add_argument("--envelope", required=True, help="sealed evidence envelope JSON")

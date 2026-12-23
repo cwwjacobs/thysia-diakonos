@@ -74,7 +74,7 @@ customer ──────────────►  service layer  ───
 
 | # | Gap | Where | Status |
 |---|-----|-------|--------|
-| 1 | No contract-shaped output: no hash-chained `evidence_envelope`, no `trusted_projection`, no checks table | `agent_probe/receipt.py` | **service-side done** - Thysia owns the contract; the Cindermote receipt is mapped conservatively in `engine.map_receipt_to_outcome` |
+| 1 | No contract-shaped output: no hash-chained `evidence_envelope`, no `trusted_projection`, no checks table | `agent_probe/receipt.py` | **service-side done** - Thysia Diakonos owns the contract; the Cindermote receipt is mapped conservatively in `engine.map_receipt_to_outcome` |
 | 2 | No `run_request` entry point (`scenario_uri`, `policy`, `limits`) - runtime driven by function args/CLI | `agent_probe/runner.py` | **done in the service** - `scan-request.v1` is validated and bounded |
 | 3 | No scenario / tool-surface registry | `agent_probe/`, `mote/` | open |
 | 4 | No policy-replay record bound to the receipt | `gate/policy_gate.py` | **partially done in the service** - the projection replays exactly from the envelope (`thysia-verify`, `POST .../replay`); replaying the engine's *policy decisions* is still open |
@@ -224,7 +224,7 @@ Executing an MCP server remains disabled.
 
 The Gym's `gym_http.py` (auth, credits, Stripe, receipts) was read as the
 reference for the commercial shape, but not imported: it is coupled to the
-Gym's exercise domain and its token/credit semantics. Thysia implements the
+Gym's exercise domain and its token/credit semantics. Thysia Diakonos implements the
 same primitives cleanly: bearer auth with per-tenant tokens, SQLite run index,
 per-tenant envelope chain, signed evidence, a credit ledger charged one credit
 per run, an admin grant endpoint, and a Stripe-signature-verified webhook with

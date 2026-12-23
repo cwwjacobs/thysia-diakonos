@@ -15,8 +15,8 @@ dependencies = []
 test = ["pytest"]
 
 [project.scripts]
-thysia = "thysia_diakonos.cli:main"
-thysia-verify = "thysia_diakonos.verify:main"
+thysia-diakonos = "thysia_diakonos.cli:main"
+thysia-diakonos-verify = "thysia_diakonos.verify:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/thysia_diakonos"]
