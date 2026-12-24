@@ -1,5 +1,9 @@
 # Thysia Diakonos
 
+<p align="center">
+  <img src="assets/icon-512.png" width="112" alt="Thysia Diakonos">
+</p>
+
 Submit a skill or MCP server profile for inspection. The service returns an
 Ed25519-signed evidence envelope and a projection of the observed findings,
 checks, limitations and teardown status. The projection can be replayed offline.
