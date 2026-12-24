@@ -1,7 +1,7 @@
 # Thysia Diakonos
 
 <p align="center">
-  <img src="assets/icon-512.png" width="112" alt="Thysia Diakonos">
+  <img src="assets/icon.svg" width="112" alt="Thysia Diakonos">
 </p>
 
 Submit a skill or MCP server profile for inspection. The service returns an
