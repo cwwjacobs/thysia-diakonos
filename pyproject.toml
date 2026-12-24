@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Hosted artifact inspection: signed evidence for untrusted agent material."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "Proprietary" }
+license = { text = "PolyForm-Noncommercial-1.0.0" }
 dependencies = ["cryptography>=41"]
 
 [project.optional-dependencies]
